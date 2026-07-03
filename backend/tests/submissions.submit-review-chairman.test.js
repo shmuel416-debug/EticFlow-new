@@ -116,4 +116,25 @@ describe('submissions.status submitReview chairman support', () => {
     expect(next).toHaveBeenCalledTimes(1)
     expect(next.mock.calls[0][0].code).toBe('FORBIDDEN')
   })
+
+  test('blocks legacy review submission when secondary reviewer is assigned', async () => {
+    prismaMock.submission.findFirst.mockResolvedValue({
+      id: 'sub-1',
+      status: 'ASSIGNED_SECONDARY',
+      authorId: 'author-1',
+      reviewerId: 'chair-1',
+      secondaryReviewerId: 'rev-2',
+      author: { id: 'author-1' },
+      reviewer: { id: 'chair-1' },
+      secondaryReviewer: { id: 'rev-2' },
+    })
+
+    const { req, res, next } = makeContext()
+    await submitReview(req, res, next)
+
+    expect(prismaMock.$transaction).not.toHaveBeenCalled()
+    expect(res.json).not.toHaveBeenCalled()
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(next.mock.calls[0][0].code).toBe('SECONDARY_REVIEW_REQUIRED')
+  })
 })
