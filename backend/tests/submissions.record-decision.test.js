@@ -48,7 +48,10 @@ jest.unstable_mockModule('../src/services/sla.service.js', () => slaServiceMock)
 jest.unstable_mockModule('../src/services/review-round.service.js', () => reviewRoundServiceMock)
 jest.unstable_mockModule('../src/services/pdf.service.js', () => pdfServiceMock)
 
-const { recordDecision } = await import('../src/controllers/submissions.status.controller.js')
+const {
+  recordDecision,
+  transitionStatus,
+} = await import('../src/controllers/submissions.status.controller.js')
 
 /**
  * Builds default request/response test objects.
@@ -84,7 +87,7 @@ describe('submissions.status recordDecision chairman-final', () => {
       .mockResolvedValueOnce({
         id: 'sub-1',
         status: 'APPROVED',
-        approvalRoute: 'EXPEDITED',
+        approvalRoute: 'COMMITTEE',
       })
     prismaMock.$transaction.mockImplementation(async (ops) => {
       if (typeof ops === 'function') return ops(prismaMock)
@@ -96,18 +99,37 @@ describe('submissions.status recordDecision chairman-final', () => {
     slaServiceMock.setDueDates.mockResolvedValue(undefined)
   })
 
-  test('approves without committee quorum even when requiresCommittee is true', async () => {
-    const { req, res, next } = makeContext({ requiresCommittee: true })
+  test('stores committee approval route for full-track approvals', async () => {
+    const { req, res, next } = makeContext({ requiresCommittee: false })
     await recordDecision(req, res, next)
 
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(1)
     expect(prismaMock.submission.update).toHaveBeenCalledWith({
       where: { id: 'sub-1' },
-      data: { status: 'APPROVED', approvalRoute: 'EXPEDITED' },
+      data: { status: 'APPROVED', approvalRoute: 'COMMITTEE' },
     })
     expect(next).not.toHaveBeenCalled()
     expect(res.json).toHaveBeenCalledWith({
-      submission: expect.objectContaining({ status: 'APPROVED', approvalRoute: 'EXPEDITED' }),
+      submission: expect.objectContaining({ status: 'APPROVED', approvalRoute: 'COMMITTEE' }),
     })
+  })
+
+  test('rejects final decision transitions through generic status endpoint', async () => {
+    prismaMock.submission.findFirst.mockReset()
+    prismaMock.submission.findFirst.mockResolvedValue({
+      id: 'sub-1',
+      status: 'IN_REVIEW',
+      track: 'FULL',
+      applicationId: 'ETH-2026-001',
+    })
+    statusServiceMock.getAllowedTransitions.mockResolvedValue({ next: ['APPROVED'] })
+    const { req, res, next } = makeContext({ status: 'APPROVED' })
+
+    await transitionStatus(req, res, next)
+
+    expect(prismaMock.$transaction).not.toHaveBeenCalled()
+    expect(res.json).not.toHaveBeenCalled()
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(next.mock.calls[0][0].code).toBe('DECISION_ENDPOINT_REQUIRED')
   })
 })

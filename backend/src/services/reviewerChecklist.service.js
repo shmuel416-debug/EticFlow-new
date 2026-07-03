@@ -448,6 +448,38 @@ export async function saveDraft(reviewId, reviewerId, payload) {
 }
 
 /**
+ * Advances a submission only after all assigned checklist reviews are committed.
+ * @param {object} review
+ * @param {{ reviewerId?: string|null, secondaryReviewerId?: string|null }} submission
+ * @returns {Promise<boolean>}
+ */
+async function advanceSubmissionIfReviewsComplete(review, submission) {
+  const assignedReviewerIds = [submission.reviewerId, submission.secondaryReviewerId].filter(Boolean);
+  const roundScope = review.reviewRoundId
+    ? { reviewRoundId: review.reviewRoundId }
+    : { submissionId: review.submissionId };
+  const submittedCount = await prisma.reviewerChecklistReview.count({
+    where: {
+      ...roundScope,
+      reviewerId: { in: assignedReviewerIds },
+      status: 'SUBMITTED',
+    },
+  });
+  if (assignedReviewerIds.length > 0 && submittedCount < assignedReviewerIds.length) {
+    return false;
+  }
+  const updated = await prisma.submission.updateMany({
+    where: {
+      id: review.submissionId,
+      isActive: true,
+      status: { in: ['ASSIGNED', 'ASSIGNED_SECONDARY'] },
+    },
+    data: { status: 'IN_REVIEW' },
+  });
+  return updated.count > 0;
+}
+
+/**
  * Submit a completed review. Validates all dynamic form fields are reviewed.
  * @param {string} reviewId
  * @param {string} reviewerId
@@ -483,7 +515,6 @@ export async function submitReview(reviewId, reviewerId, payload) {
     mergedByKey[row.fieldKey] = { status: row.status, comment: row.comment ?? null };
   }
   validateFieldReviewCompletenessFromMap(fields, mergedByKey);
-  let advancedToReview = false;
   const submitted = await prisma.$transaction(async (tx) => {
     for (const row of incomingResponses) {
       await tx.reviewerFieldResponse.upsert({
@@ -516,26 +547,9 @@ export async function submitReview(reviewId, reviewerId, payload) {
         metaJson: { submissionId: review.submissionId, recommendation: payload.recommendation },
       },
     });
-    // Advance to IN_REVIEW only once every assigned reviewer (primary + secondary,
-    // when present) has submitted their checklist review. The just-submitted review
-    // is already marked SUBMITTED above, so it is included in this count.
-    const assignedReviewerIds = [submission.reviewerId, submission.secondaryReviewerId].filter(Boolean);
-    const roundScope = review.reviewRoundId
-      ? { reviewRoundId: review.reviewRoundId }
-      : { submissionId: review.submissionId };
-    const submittedCount = await tx.reviewerChecklistReview.count({
-      where: {
-        ...roundScope,
-        reviewerId: { in: assignedReviewerIds },
-        status: 'SUBMITTED',
-      },
-    });
-    if (assignedReviewerIds.length === 0 || submittedCount >= assignedReviewerIds.length) {
-      await tx.submission.update({ where: { id: review.submissionId }, data: { status: 'IN_REVIEW' } });
-      advancedToReview = true;
-    }
     return result;
   });
+  const advancedToReview = await advanceSubmissionIfReviewsComplete(review, submission);
   if (advancedToReview) {
     const updatedSubmission = await prisma.submission.findFirst({
       where: { id: review.submissionId, isActive: true },

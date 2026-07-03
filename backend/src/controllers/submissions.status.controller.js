@@ -18,6 +18,7 @@ import { ensureCurrentRound, closeCurrentRound, openNextRound } from '../service
 import { generateApprovalLetter, generateRejectionLetter } from '../services/pdf.service.js'
 
 const COMMITTEE_DECISION_SETTINGS_KEYS = ['decision_model', 'committee_quorum_min_votes', 'enforce_meeting_voting']
+const DECISION_STATUSES = ['APPROVED', 'REJECTED', 'PENDING_REVISION']
 
 /**
  * Loads decision-model settings used for committee votes.
@@ -109,6 +110,15 @@ function resolveRequiresCommitteeVote(payload, decisionModel) {
 }
 
 /**
+ * Resolves the approval-letter route from the submission review track.
+ * @param {string|null|undefined} track
+ * @returns {'COMMITTEE'|'EXPEDITED'}
+ */
+function resolveApprovalRoute(track) {
+  return track === 'FULL' ? 'COMMITTEE' : 'EXPEDITED'
+}
+
+/**
  * Throws AppError when transition is not allowed for current role/context.
  * @param {{ status: string }} submission
  * @param {string} nextStatus
@@ -154,6 +164,10 @@ export async function transitionStatus(req, res, next) {
     const newStatus = req.body.status
 
     await assertTransitionAllowed(sub, newStatus, activeRole)
+
+    if (DECISION_STATUSES.includes(newStatus)) {
+      return next(new AppError('Use the decision endpoint for final review outcomes', 'DECISION_ENDPOINT_REQUIRED', 400))
+    }
 
     // Resubmitting from a revision state opens a fresh review round so the
     // previous cycle's reviewers/reviews are preserved and new ones are chosen.
@@ -316,6 +330,9 @@ export async function submitReview(req, res, next) {
       return next(new AppError('Submission must be in a reviewer-assigned state to submit a review', 'INVALID_TRANSITION', 400))
     }
     if (!isAssignedReviewer) return next(AppError.forbidden())
+    if (sub.secondaryReviewerId) {
+      return next(new AppError('Use checklist review submission when a secondary reviewer is assigned', 'SECONDARY_REVIEW_REQUIRED', 409))
+    }
 
     const { score, recommendation, comments } = req.body
     const commentBody = `[Score: ${score}/5 | ${recommendation}]\n${comments}`
@@ -466,7 +483,7 @@ export async function recordDecision(req, res, next) {
       where: { id: sub.id },
       data: {
         status: newStatus,
-        ...(newStatus === 'APPROVED' ? { approvalRoute: 'EXPEDITED' } : {}),
+        ...(newStatus === 'APPROVED' ? { approvalRoute: resolveApprovalRoute(sub.track) } : {}),
       },
     })]
 
