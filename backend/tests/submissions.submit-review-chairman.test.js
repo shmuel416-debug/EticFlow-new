@@ -44,6 +44,7 @@ const { submitReview, addComment } = await import('../src/controllers/submission
 
 /**
  * Builds default request/response test objects.
+ * @param {object} [overrides={}] - Request properties to override.
  * @returns {{ req: any, res: any, next: any }}
  */
 function makeContext(overrides = {}) {
