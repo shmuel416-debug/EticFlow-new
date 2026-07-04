@@ -57,7 +57,7 @@ function makeContext(overrides = {}) {
     user: { id: 'chair-1', roles: ['RESEARCHER', 'CHAIRMAN'], activeRole: 'CHAIRMAN' },
     ...overrides,
   }
-  const res = { json: jest.fn() }
+  const res = { status: jest.fn().mockReturnThis(), json: jest.fn() }
   const next = jest.fn()
   return { req, res, next }
 }
