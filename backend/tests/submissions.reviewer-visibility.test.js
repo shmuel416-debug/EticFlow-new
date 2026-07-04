@@ -28,14 +28,20 @@ const statusServiceMock = {
   getNonTerminalCodes: jest.fn(),
 }
 
+const reviewRoundServiceMock = {
+  openNextRound: jest.fn(),
+  getPreviousRound: jest.fn(),
+}
+
 jest.unstable_mockModule('../src/config/database.js', () => ({
   default: prismaMock,
 }))
 jest.unstable_mockModule('../src/utils/roles.js', () => rolesMock)
 jest.unstable_mockModule('../src/services/coi.service.js', () => coiServiceMock)
 jest.unstable_mockModule('../src/services/status.service.js', () => statusServiceMock)
+jest.unstable_mockModule('../src/services/review-round.service.js', () => reviewRoundServiceMock)
 
-const { list, getById } = await import('../src/controllers/submissions.controller.js')
+const { list, getById, previousRound } = await import('../src/controllers/submissions.controller.js')
 
 /**
  * Creates a standard reviewer request context.
@@ -150,5 +156,30 @@ describe('submissions.controller reviewer visibility', () => {
     expect(next).toHaveBeenCalledTimes(1)
     expect(next.mock.calls[0][0].code).toBe('NOT_FOUND')
     expect(res.json).not.toHaveBeenCalled()
+  })
+
+  test('blocks previous-round access when reviewer cannot see the submission', async () => {
+    const { req, res, next } = makeReviewerContext({ params: { id: 'sub-secret' } })
+    await previousRound(req, res, next)
+
+    const where = prismaMock.submission.findFirst.mock.calls[0][0].where
+    expect(where.AND[0].OR).toEqual([{ reviewerId: 'rev-1' }, { secondaryReviewerId: 'rev-1' }])
+    expect(where.AND[1].OR).toEqual([{ id: 'sub-secret' }, { applicationId: 'sub-secret' }])
+    expect(reviewRoundServiceMock.getPreviousRound).not.toHaveBeenCalled()
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(next.mock.calls[0][0].code).toBe('NOT_FOUND')
+    expect(res.json).not.toHaveBeenCalled()
+  })
+
+  test('loads previous round only after role visibility succeeds', async () => {
+    prismaMock.submission.findFirst.mockResolvedValueOnce({ id: 'sub-allowed' })
+    reviewRoundServiceMock.getPreviousRound.mockResolvedValue({ id: 'round-1' })
+
+    const { req, res, next } = makeReviewerContext({ params: { id: 'ETH-2026-100' } })
+    await previousRound(req, res, next)
+
+    expect(reviewRoundServiceMock.getPreviousRound).toHaveBeenCalledWith('sub-allowed')
+    expect(res.json).toHaveBeenCalledWith({ data: { id: 'round-1' } })
+    expect(next).not.toHaveBeenCalled()
   })
 })

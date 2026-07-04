@@ -98,14 +98,52 @@ function summarizeVotes(votes) {
 
 /**
  * Resolves whether committee voting must be enforced for this decision.
+ * Client payloads may opt in to committee review, but may not opt out of the
+ * server-side full-review policy.
  * @param {{ decision: string, requiresCommittee?: boolean }} payload
  * @param {string} decisionModel
+ * @param {{ track?: string }} submission
  * @returns {boolean}
  */
-function resolveRequiresCommitteeVote(payload, decisionModel) {
+function resolveRequiresCommitteeVote(payload, decisionModel, submission) {
   if (payload.decision === 'REVISION_REQUIRED') return false
-  if (typeof payload.requiresCommittee === 'boolean') return payload.requiresCommittee
-  return decisionModel === 'IRB_FULL'
+  if (payload.requiresCommittee === true) return true
+  return decisionModel === 'IRB_FULL' && submission?.track === 'FULL'
+}
+
+/**
+ * Maps a final decision to the matching vote tally key.
+ * @param {string} decision
+ * @returns {'approved'|'rejected'|null}
+ */
+function voteKeyForDecision(decision) {
+  if (decision === 'APPROVED') return 'approved'
+  if (decision === 'REJECTED') return 'rejected'
+  return null
+}
+
+/**
+ * Ensures committee votes satisfy quorum and majority for a final decision.
+ * @param {string} submissionId
+ * @param {string} decision
+ * @param {number} quorum
+ * @returns {Promise<void>}
+ */
+async function assertCommitteeDecisionSupported(submissionId, decision, quorum) {
+  const voteKey = voteKeyForDecision(decision)
+  if (!voteKey) return
+
+  const votes = await prisma.submissionVote.findMany({
+    where: { submissionId },
+    select: { decision: true },
+  })
+  const tally = summarizeVotes(votes)
+  if (tally.total < quorum) {
+    throw new AppError('Committee quorum has not been met', 'QUORUM_NOT_MET', 400, { quorum, tally })
+  }
+  if (tally.nonAbstain === 0 || tally[voteKey] <= tally.nonAbstain / 2) {
+    throw new AppError('Committee vote majority does not support this decision', 'COMMITTEE_MAJORITY_NOT_MET', 400, { tally })
+  }
 }
 
 /**
@@ -316,6 +354,9 @@ export async function submitReview(req, res, next) {
       return next(new AppError('Submission must be in a reviewer-assigned state to submit a review', 'INVALID_TRANSITION', 400))
     }
     if (!isAssignedReviewer) return next(AppError.forbidden())
+    if (sub.secondaryReviewerId) {
+      return next(new AppError('Dual-review submissions must be submitted through the checklist review flow', 'DUAL_REVIEW_REQUIRES_CHECKLIST', 409))
+    }
 
     const { score, recommendation, comments } = req.body
     const commentBody = `[Score: ${score}/5 | ${recommendation}]\n${comments}`
@@ -434,7 +475,7 @@ export async function getVotes(req, res, next) {
           quorum,
           quorumMet: tally.total >= quorum,
           decisionModel,
-          requiresCommitteeByDefault: decisionModel === 'IRB_FULL',
+          requiresCommitteeByDefault: resolveRequiresCommitteeVote({ decision: 'APPROVED' }, decisionModel, sub),
         },
       },
     })
@@ -462,11 +503,17 @@ export async function recordDecision(req, res, next) {
     if (!newStatus) return next(new AppError('Invalid decision value', 'VALIDATION_ERROR', 400))
     await assertTransitionAllowed(sub, newStatus, activeRole)
 
+    const { decisionModel, quorum } = await getCommitteeDecisionSettings()
+    const requiresCommittee = resolveRequiresCommitteeVote(req.body, decisionModel, sub)
+    if (requiresCommittee) {
+      await assertCommitteeDecisionSupported(sub.id, req.body.decision, quorum)
+    }
+
     const ops = [prisma.submission.update({
       where: { id: sub.id },
       data: {
         status: newStatus,
-        ...(newStatus === 'APPROVED' ? { approvalRoute: 'EXPEDITED' } : {}),
+        ...(newStatus === 'APPROVED' ? { approvalRoute: requiresCommittee ? 'COMMITTEE' : 'EXPEDITED' } : {}),
       },
     })]
 
@@ -508,7 +555,8 @@ export async function addComment(req, res, next) {
   try {
     const activeRole = getRequestRole(req)
     const sub = await findOrFail(req.params.id)
-    if (activeRole === 'REVIEWER' && sub.reviewerId !== req.user.id) {
+    const isAssignedReviewer = sub.reviewerId === req.user.id || sub.secondaryReviewerId === req.user.id
+    if (activeRole === 'REVIEWER' && !isAssignedReviewer) {
       return next(AppError.forbidden())
     }
 
