@@ -9,6 +9,12 @@ const prismaMock = {
     findFirst: jest.fn(),
     update: jest.fn(),
   },
+  submissionVote: {
+    findMany: jest.fn(),
+  },
+  institutionSetting: {
+    findMany: jest.fn(),
+  },
   comment: {
     create: jest.fn(),
   },
@@ -74,18 +80,10 @@ describe('submissions.status recordDecision chairman-final', () => {
     jest.clearAllMocks()
     statusServiceMock.can.mockResolvedValue(true)
     statusServiceMock.getAllowedTransitions.mockResolvedValue({ next: ['APPROVED'] })
-    prismaMock.submission.findFirst
-      .mockResolvedValueOnce({
-        id: 'sub-1',
-        status: 'IN_REVIEW',
-        track: 'FULL',
-        applicationId: 'ETH-2026-001',
-      })
-      .mockResolvedValueOnce({
-        id: 'sub-1',
-        status: 'APPROVED',
-        approvalRoute: 'EXPEDITED',
-      })
+    prismaMock.institutionSetting.findMany.mockResolvedValue([
+      { key: 'decision_model', value: 'IRB_FULL' },
+      { key: 'committee_quorum_min_votes', value: '3' },
+    ])
     prismaMock.$transaction.mockImplementation(async (ops) => {
       if (typeof ops === 'function') return ops(prismaMock)
       await Promise.all(ops)
@@ -96,11 +94,101 @@ describe('submissions.status recordDecision chairman-final', () => {
     slaServiceMock.setDueDates.mockResolvedValue(undefined)
   })
 
-  test('approves without committee quorum even when requiresCommittee is true', async () => {
-    const { req, res, next } = makeContext({ requiresCommittee: true })
+  test('rejects full-review approval when committee quorum is missing despite client opt-out', async () => {
+    prismaMock.submission.findFirst.mockResolvedValueOnce({
+      id: 'sub-1',
+      status: 'IN_REVIEW',
+      track: 'FULL',
+      applicationId: 'ETH-2026-001',
+    })
+    prismaMock.submissionVote.findMany.mockResolvedValue([
+      { decision: 'APPROVED' },
+      { decision: 'APPROVED' },
+    ])
+
+    const { req, res, next } = makeContext({ requiresCommittee: false })
+    await recordDecision(req, res, next)
+
+    expect(prismaMock.$transaction).not.toHaveBeenCalled()
+    expect(prismaMock.submission.update).not.toHaveBeenCalled()
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(next.mock.calls[0][0].code).toBe('QUORUM_NOT_MET')
+    expect(res.json).not.toHaveBeenCalled()
+  })
+
+  test('rejects full-review approval without committee majority', async () => {
+    prismaMock.submission.findFirst.mockResolvedValueOnce({
+      id: 'sub-1',
+      status: 'IN_REVIEW',
+      track: 'FULL',
+      applicationId: 'ETH-2026-001',
+    })
+    prismaMock.submissionVote.findMany.mockResolvedValue([
+      { decision: 'APPROVED' },
+      { decision: 'REJECTED' },
+      { decision: 'REJECTED' },
+    ])
+
+    const { req, res, next } = makeContext()
+    await recordDecision(req, res, next)
+
+    expect(prismaMock.$transaction).not.toHaveBeenCalled()
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(next.mock.calls[0][0].code).toBe('COMMITTEE_MAJORITY_NOT_MET')
+    expect(res.json).not.toHaveBeenCalled()
+  })
+
+  test('approves full-review submission with committee quorum and majority', async () => {
+    prismaMock.submission.findFirst
+      .mockResolvedValueOnce({
+        id: 'sub-1',
+        status: 'IN_REVIEW',
+        track: 'FULL',
+        applicationId: 'ETH-2026-001',
+      })
+      .mockResolvedValueOnce({
+        id: 'sub-1',
+        status: 'APPROVED',
+        approvalRoute: 'COMMITTEE',
+      })
+    prismaMock.submissionVote.findMany.mockResolvedValue([
+      { decision: 'APPROVED' },
+      { decision: 'APPROVED' },
+      { decision: 'APPROVED' },
+    ])
+
+    const { req, res, next } = makeContext({ requiresCommittee: false })
     await recordDecision(req, res, next)
 
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(1)
+    expect(prismaMock.submission.update).toHaveBeenCalledWith({
+      where: { id: 'sub-1' },
+      data: { status: 'APPROVED', approvalRoute: 'COMMITTEE' },
+    })
+    expect(next).not.toHaveBeenCalled()
+    expect(res.json).toHaveBeenCalledWith({
+      submission: expect.objectContaining({ status: 'APPROVED', approvalRoute: 'COMMITTEE' }),
+    })
+  })
+
+  test('allows expedited approval without committee votes', async () => {
+    prismaMock.submission.findFirst
+      .mockResolvedValueOnce({
+        id: 'sub-1',
+        status: 'IN_REVIEW',
+        track: 'EXPEDITED',
+        applicationId: 'ETH-2026-001',
+      })
+      .mockResolvedValueOnce({
+        id: 'sub-1',
+        status: 'APPROVED',
+        approvalRoute: 'EXPEDITED',
+      })
+
+    const { req, res, next } = makeContext({ requiresCommittee: false })
+    await recordDecision(req, res, next)
+
+    expect(prismaMock.submissionVote.findMany).not.toHaveBeenCalled()
     expect(prismaMock.submission.update).toHaveBeenCalledWith({
       where: { id: 'sub-1' },
       data: { status: 'APPROVED', approvalRoute: 'EXPEDITED' },
