@@ -47,6 +47,9 @@ jest.unstable_mockModule('../src/services/notification.service.js', () => notifi
 jest.unstable_mockModule('../src/services/sla.service.js', () => slaServiceMock)
 jest.unstable_mockModule('../src/services/review-round.service.js', () => reviewRoundServiceMock)
 jest.unstable_mockModule('../src/services/pdf.service.js', () => pdfServiceMock)
+jest.unstable_mockModule('../src/services/submissionVisibility.service.js', () => ({
+  roleFilter: jest.fn(),
+}))
 
 const { recordDecision } = await import('../src/controllers/submissions.status.controller.js')
 

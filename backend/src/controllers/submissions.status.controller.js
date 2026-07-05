@@ -16,6 +16,7 @@ import { hasConflict } from '../services/coi.service.js'
 import { getOrCreateReview } from '../services/reviewerChecklist.service.js'
 import { ensureCurrentRound, closeCurrentRound, openNextRound } from '../services/review-round.service.js'
 import { generateApprovalLetter, generateRejectionLetter } from '../services/pdf.service.js'
+import { roleFilter } from '../services/submissionVisibility.service.js'
 
 const COMMITTEE_DECISION_SETTINGS_KEYS = ['decision_model', 'committee_quorum_min_votes', 'enforce_meeting_voting']
 
@@ -63,6 +64,19 @@ async function findActiveAgendaItem(submissionId) {
     },
     select: { id: true, meetingId: true },
   })
+}
+
+/**
+ * Resolves a submission through the same role visibility rules used by the
+ * detail page before exposing reviewer-facing vote data or mutations.
+ * @param {import('express').Request} req
+ * @param {string} submissionId
+ * @returns {Promise<object|null>}
+ */
+async function findVoteAccessibleSubmission(req, submissionId) {
+  const activeRole = getRequestRole(req)
+  const where = await roleFilter(req.user, activeRole, { id: submissionId })
+  return prisma.submission.findFirst({ where })
 }
 
 /**
@@ -353,7 +367,9 @@ export async function submitReview(req, res, next) {
  */
 export async function recordVote(req, res, next) {
   try {
-    const sub = await findOrFail(req.params.id)
+    const sub = await findVoteAccessibleSubmission(req, req.params.id)
+    if (!sub) return next(AppError.notFound('Submission'))
+
     if (!['IN_REVIEW', 'PENDING_REVISION'].includes(sub.status)) {
       return next(new AppError('Voting is allowed only during review phases', 'INVALID_TRANSITION', 400))
     }
@@ -414,7 +430,9 @@ export async function recordVote(req, res, next) {
  */
 export async function getVotes(req, res, next) {
   try {
-    const sub = await findOrFail(req.params.id)
+    const sub = await findVoteAccessibleSubmission(req, req.params.id)
+    if (!sub) return next(AppError.notFound('Submission'))
+
     const { decisionModel, quorum } = await getCommitteeDecisionSettings()
     const votes = await prisma.submissionVote.findMany({
       where: { submissionId: sub.id },

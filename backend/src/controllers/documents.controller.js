@@ -15,7 +15,7 @@ import { AppError } from '../utils/errors.js'
 import { validateFile, saveFile, deleteFile, resolvePath } from '../services/storage.service.js'
 import { can as canByStatusPermission } from '../services/status.service.js'
 import { getRequestRole, hasAnyRole } from '../utils/roles.js'
-import { roleFilter } from './submissions.controller.js'
+import { roleFilter } from '../services/submissionVisibility.service.js'
 import path     from 'path'
 import fs       from 'fs'
 

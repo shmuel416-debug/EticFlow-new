@@ -49,6 +49,9 @@ jest.unstable_mockModule('../src/services/review-round.service.js', () => ({
 jest.unstable_mockModule('../src/services/reviewerChecklist.service.js', () => ({
   getOrCreateReview: jest.fn().mockResolvedValue({ id: 'review-1' }),
 }))
+jest.unstable_mockModule('../src/services/submissionVisibility.service.js', () => ({
+  roleFilter: jest.fn(),
+}))
 
 const { assignReviewer } = await import('../src/controllers/submissions.status.controller.js')
 

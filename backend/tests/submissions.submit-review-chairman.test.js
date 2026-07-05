@@ -39,6 +39,9 @@ jest.unstable_mockModule('../src/services/status.service.js', () => statusServic
 jest.unstable_mockModule('../src/services/notification.service.js', () => notificationServiceMock)
 jest.unstable_mockModule('../src/services/sla.service.js', () => slaServiceMock)
 jest.unstable_mockModule('../src/services/coi.service.js', () => coiServiceMock)
+jest.unstable_mockModule('../src/services/submissionVisibility.service.js', () => ({
+  roleFilter: jest.fn(),
+}))
 
 const { submitReview } = await import('../src/controllers/submissions.status.controller.js')
 
