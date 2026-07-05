@@ -163,7 +163,8 @@ describe('submissions.controller reviewer visibility', () => {
     await previousRound(req, res, next)
 
     const where = prismaMock.submission.findFirst.mock.calls[0][0].where
-    expect(where.OR).toEqual([{ reviewerId: 'rev-1' }, { secondaryReviewerId: 'rev-1' }])
+    expect(where.AND[0].OR).toEqual([{ reviewerId: 'rev-1' }, { secondaryReviewerId: 'rev-1' }])
+    expect(where.AND[1].OR).toEqual([{ id: 'sub-locked' }, { applicationId: 'sub-locked' }])
     expect(reviewRoundServiceMock.getPreviousRound).not.toHaveBeenCalled()
     expect(next).toHaveBeenCalledTimes(1)
     expect(next.mock.calls[0][0].code).toBe('NOT_FOUND')
