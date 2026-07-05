@@ -16,7 +16,7 @@ import { hasConflict } from '../services/coi.service.js'
 import { getOrCreateReview } from '../services/reviewerChecklist.service.js'
 import { ensureCurrentRound, closeCurrentRound, openNextRound } from '../services/review-round.service.js'
 import { generateApprovalLetter, generateRejectionLetter } from '../services/pdf.service.js'
-import { roleFilter } from './submissions.controller.js'
+import { roleFilter } from '../services/submissionVisibility.service.js'
 
 const COMMITTEE_DECISION_SETTINGS_KEYS = ['decision_model', 'committee_quorum_min_votes', 'enforce_meeting_voting']
 

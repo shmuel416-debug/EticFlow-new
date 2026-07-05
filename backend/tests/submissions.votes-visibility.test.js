@@ -28,7 +28,7 @@ const rolesMock = {
   getRequestRole: jest.fn(),
 }
 
-const submissionsControllerMock = {
+const submissionVisibilityServiceMock = {
   roleFilter: jest.fn(),
 }
 
@@ -68,7 +68,7 @@ jest.unstable_mockModule('../src/config/database.js', () => ({
   default: prismaMock,
 }))
 jest.unstable_mockModule('../src/utils/roles.js', () => rolesMock)
-jest.unstable_mockModule('../src/controllers/submissions.controller.js', () => submissionsControllerMock)
+jest.unstable_mockModule('../src/services/submissionVisibility.service.js', () => submissionVisibilityServiceMock)
 jest.unstable_mockModule('../src/services/status.service.js', () => statusServiceMock)
 jest.unstable_mockModule('../src/services/notification.service.js', () => notificationServiceMock)
 jest.unstable_mockModule('../src/services/sla.service.js', () => slaServiceMock)
@@ -104,7 +104,7 @@ describe('submissions.status.controller vote visibility', () => {
     prismaMock.institutionSetting.findMany.mockResolvedValue([])
     prismaMock.institutionSetting.findUnique.mockResolvedValue({ value: 'false', isActive: true })
     prismaMock.submissionVote.findMany.mockResolvedValue([])
-    submissionsControllerMock.roleFilter.mockResolvedValue({
+    submissionVisibilityServiceMock.roleFilter.mockResolvedValue({
       isActive: true,
       id: 'sub-private',
       OR: [{ reviewerId: 'rev-1' }, { secondaryReviewerId: 'rev-1' }],
@@ -115,7 +115,7 @@ describe('submissions.status.controller vote visibility', () => {
     const { req, res, next } = makeReviewerContext()
     await getVotes(req, res, next)
 
-    expect(submissionsControllerMock.roleFilter).toHaveBeenCalledWith(
+    expect(submissionVisibilityServiceMock.roleFilter).toHaveBeenCalledWith(
       req.user,
       'REVIEWER',
       { id: 'sub-private' }
@@ -132,7 +132,7 @@ describe('submissions.status.controller vote visibility', () => {
     })
     await recordVote(req, res, next)
 
-    expect(submissionsControllerMock.roleFilter).toHaveBeenCalledWith(
+    expect(submissionVisibilityServiceMock.roleFilter).toHaveBeenCalledWith(
       req.user,
       'REVIEWER',
       { id: 'sub-private' }
