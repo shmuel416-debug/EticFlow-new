@@ -18,6 +18,7 @@ const prismaMock = {
 const statusServiceMock = {
   can: jest.fn(),
   getAllowedTransitions: jest.fn(),
+  getNonTerminalCodes: jest.fn(),
 }
 
 const notificationServiceMock = {
@@ -30,6 +31,7 @@ const slaServiceMock = {
 
 const coiServiceMock = {
   hasConflict: jest.fn(),
+  buildReviewerConflictExclusion: jest.fn(),
 }
 
 jest.unstable_mockModule('../src/config/database.js', () => ({
@@ -40,7 +42,7 @@ jest.unstable_mockModule('../src/services/notification.service.js', () => notifi
 jest.unstable_mockModule('../src/services/sla.service.js', () => slaServiceMock)
 jest.unstable_mockModule('../src/services/coi.service.js', () => coiServiceMock)
 
-const { submitReview } = await import('../src/controllers/submissions.status.controller.js')
+const { addComment, submitReview } = await import('../src/controllers/submissions.status.controller.js')
 
 /**
  * Builds default request/response test objects.
@@ -65,6 +67,13 @@ describe('submissions.status submitReview chairman support', () => {
   beforeEach(() => {
     jest.clearAllMocks()
     statusServiceMock.can.mockResolvedValue(false)
+    statusServiceMock.getNonTerminalCodes.mockResolvedValue(['SUBMITTED', 'IN_REVIEW'])
+    coiServiceMock.buildReviewerConflictExclusion.mockResolvedValue({
+      blockAll: false,
+      submissionIds: [],
+      userIds: ['chair-1'],
+      departments: [],
+    })
     prismaMock.comment.create.mockResolvedValue({ id: 'c-1' })
     prismaMock.submission.update.mockResolvedValue({ id: 'sub-1', status: 'IN_REVIEW' })
     prismaMock.$transaction.mockResolvedValue(undefined)
@@ -115,5 +124,61 @@ describe('submissions.status submitReview chairman support', () => {
     expect(prismaMock.$transaction).not.toHaveBeenCalled()
     expect(next).toHaveBeenCalledTimes(1)
     expect(next.mock.calls[0][0].code).toBe('FORBIDDEN')
+  })
+
+  test('blocks legacy review submission when a secondary reviewer is assigned', async () => {
+    prismaMock.submission.findFirst.mockResolvedValue({
+      id: 'sub-1',
+      status: 'ASSIGNED_SECONDARY',
+      authorId: 'author-1',
+      reviewerId: 'chair-1',
+      secondaryReviewerId: 'rev-2',
+      author: { id: 'author-1' },
+      reviewer: { id: 'chair-1' },
+      secondaryReviewer: { id: 'rev-2' },
+    })
+
+    const { req, res, next } = makeContext()
+    await submitReview(req, res, next)
+
+    expect(prismaMock.$transaction).not.toHaveBeenCalled()
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(next.mock.calls[0][0].code).toBe('SECONDARY_REVIEW_REQUIRED')
+    expect(res.json).not.toHaveBeenCalled()
+  })
+
+  test('allows secondary reviewer to add comments on assigned submission', async () => {
+    prismaMock.submission.findFirst.mockResolvedValue({
+      id: 'sub-1',
+      status: 'ASSIGNED_SECONDARY',
+      authorId: 'author-1',
+      reviewerId: 'rev-1',
+      secondaryReviewerId: 'rev-2',
+      author: { id: 'author-1' },
+      reviewer: { id: 'rev-1' },
+      secondaryReviewer: { id: 'rev-2' },
+    })
+    prismaMock.comment.create.mockResolvedValue({
+      id: 'comment-1',
+      content: 'Secondary reviewer comment',
+    })
+    const req = {
+      params: { id: 'sub-1' },
+      body: { content: 'Secondary reviewer comment' },
+      user: { id: 'rev-2', roles: ['REVIEWER'], activeRole: 'REVIEWER' },
+    }
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() }
+    const next = jest.fn()
+
+    await addComment(req, res, next)
+
+    expect(prismaMock.comment.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        submissionId: 'sub-1',
+        authorId: 'rev-2',
+      }),
+    }))
+    expect(res.status).toHaveBeenCalledWith(201)
+    expect(next).not.toHaveBeenCalled()
   })
 })

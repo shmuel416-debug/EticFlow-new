@@ -16,8 +16,10 @@ import { hasConflict } from '../services/coi.service.js'
 import { getOrCreateReview } from '../services/reviewerChecklist.service.js'
 import { ensureCurrentRound, closeCurrentRound, openNextRound } from '../services/review-round.service.js'
 import { generateApprovalLetter, generateRejectionLetter } from '../services/pdf.service.js'
+import { roleFilter } from './submissions.controller.js'
 
 const COMMITTEE_DECISION_SETTINGS_KEYS = ['decision_model', 'committee_quorum_min_votes', 'enforce_meeting_voting']
+const DECISION_STATUSES = ['APPROVED', 'REJECTED', 'PENDING_REVISION']
 
 /**
  * Loads decision-model settings used for committee votes.
@@ -100,12 +102,44 @@ function summarizeVotes(votes) {
  * Resolves whether committee voting must be enforced for this decision.
  * @param {{ decision: string, requiresCommittee?: boolean }} payload
  * @param {string} decisionModel
+ * @param {string|null|undefined} track
  * @returns {boolean}
  */
-function resolveRequiresCommitteeVote(payload, decisionModel) {
+function resolveRequiresCommitteeVote(payload, decisionModel, track) {
   if (payload.decision === 'REVISION_REQUIRED') return false
-  if (typeof payload.requiresCommittee === 'boolean') return payload.requiresCommittee
-  return decisionModel === 'IRB_FULL'
+  return payload.requiresCommittee === true || (decisionModel === 'IRB_FULL' && track === 'FULL')
+}
+
+/**
+ * Resolves the approval-letter route from submission review requirements.
+ * @param {string|null|undefined} track
+ * @param {boolean} requiresCommitteeVote
+ * @returns {'COMMITTEE'|'EXPEDITED'}
+ */
+function resolveApprovalRoute(track, requiresCommitteeVote) {
+  return requiresCommitteeVote || track === 'FULL' ? 'COMMITTEE' : 'EXPEDITED'
+}
+
+/**
+ * Enforces quorum and simple majority before a committee decision is finalized.
+ * @param {string} submissionId
+ * @param {'APPROVED'|'REJECTED'|'REVISION_REQUIRED'} decision
+ * @param {number} quorum
+ * @returns {Promise<void>}
+ */
+async function assertCommitteeDecisionReady(submissionId, decision, quorum) {
+  const votes = await prisma.submissionVote.findMany({
+    where: { submissionId },
+    select: { decision: true },
+  })
+  const summary = summarizeVotes(votes)
+  if (summary.total < quorum) {
+    throw new AppError('Committee quorum was not met', 'COMMITTEE_QUORUM_NOT_MET', 400, { quorum, total: summary.total })
+  }
+  const decisionCount = decision === 'APPROVED' ? summary.approved : summary.rejected
+  if (summary.nonAbstain === 0 || decisionCount <= summary.nonAbstain / 2) {
+    throw new AppError('Committee majority does not support this decision', 'COMMITTEE_MAJORITY_NOT_MET', 400)
+  }
 }
 
 /**
@@ -141,6 +175,27 @@ async function findOrFail(id) {
 }
 
 /**
+ * Fetches a role-visible submission or throws 404 to avoid ID disclosure.
+ * @param {import('express').Request} req
+ * @param {string} id
+ * @returns {Promise<object>}
+ */
+async function findVisibleSubmissionOrFail(req, id) {
+  const activeRole = getRequestRole(req)
+  const where = await roleFilter(req.user, activeRole, { id })
+  const sub = await prisma.submission.findFirst({
+    where,
+    include: {
+      author:            { select: { id: true, email: true, fullName: true } },
+      reviewer:          { select: { id: true, email: true, fullName: true } },
+      secondaryReviewer: { select: { id: true, email: true, fullName: true } },
+    },
+  })
+  if (!sub) throw AppError.notFound('Submission')
+  return sub
+}
+
+/**
  * PATCH /api/submissions/:id/status
  * Advances submission through the workflow. Validates allowed transitions.
  * @param {import('express').Request} req - body: { status, note? }
@@ -154,6 +209,10 @@ export async function transitionStatus(req, res, next) {
     const newStatus = req.body.status
 
     await assertTransitionAllowed(sub, newStatus, activeRole)
+
+    if (DECISION_STATUSES.includes(newStatus)) {
+      return next(new AppError('Use the decision endpoint for final review outcomes', 'DECISION_ENDPOINT_REQUIRED', 400))
+    }
 
     // Resubmitting from a revision state opens a fresh review round so the
     // previous cycle's reviewers/reviews are preserved and new ones are chosen.
@@ -316,6 +375,9 @@ export async function submitReview(req, res, next) {
       return next(new AppError('Submission must be in a reviewer-assigned state to submit a review', 'INVALID_TRANSITION', 400))
     }
     if (!isAssignedReviewer) return next(AppError.forbidden())
+    if (sub.secondaryReviewerId) {
+      return next(new AppError('Use checklist review submission when a secondary reviewer is assigned', 'SECONDARY_REVIEW_REQUIRED', 409))
+    }
 
     const { score, recommendation, comments } = req.body
     const commentBody = `[Score: ${score}/5 | ${recommendation}]\n${comments}`
@@ -353,7 +415,7 @@ export async function submitReview(req, res, next) {
  */
 export async function recordVote(req, res, next) {
   try {
-    const sub = await findOrFail(req.params.id)
+    const sub = await findVisibleSubmissionOrFail(req, req.params.id)
     if (!['IN_REVIEW', 'PENDING_REVISION'].includes(sub.status)) {
       return next(new AppError('Voting is allowed only during review phases', 'INVALID_TRANSITION', 400))
     }
@@ -414,7 +476,7 @@ export async function recordVote(req, res, next) {
  */
 export async function getVotes(req, res, next) {
   try {
-    const sub = await findOrFail(req.params.id)
+    const sub = await findVisibleSubmissionOrFail(req, req.params.id)
     const { decisionModel, quorum } = await getCommitteeDecisionSettings()
     const votes = await prisma.submissionVote.findMany({
       where: { submissionId: sub.id },
@@ -462,11 +524,18 @@ export async function recordDecision(req, res, next) {
     if (!newStatus) return next(new AppError('Invalid decision value', 'VALIDATION_ERROR', 400))
     await assertTransitionAllowed(sub, newStatus, activeRole)
 
+    const submissionTrack = sub.track ?? 'FULL'
+    const { decisionModel, quorum } = await getCommitteeDecisionSettings()
+    const requiresCommitteeVote = resolveRequiresCommitteeVote(req.body, decisionModel, submissionTrack)
+    if (requiresCommitteeVote) {
+      await assertCommitteeDecisionReady(sub.id, req.body.decision, quorum)
+    }
+
     const ops = [prisma.submission.update({
       where: { id: sub.id },
       data: {
         status: newStatus,
-        ...(newStatus === 'APPROVED' ? { approvalRoute: 'EXPEDITED' } : {}),
+        ...(newStatus === 'APPROVED' ? { approvalRoute: resolveApprovalRoute(submissionTrack, requiresCommitteeVote) } : {}),
       },
     })]
 
@@ -508,7 +577,8 @@ export async function addComment(req, res, next) {
   try {
     const activeRole = getRequestRole(req)
     const sub = await findOrFail(req.params.id)
-    if (activeRole === 'REVIEWER' && sub.reviewerId !== req.user.id) {
+    const isAssignedReviewer = sub.reviewerId === req.user.id || sub.secondaryReviewerId === req.user.id
+    if (activeRole === 'REVIEWER' && !isAssignedReviewer) {
       return next(AppError.forbidden())
     }
 
