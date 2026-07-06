@@ -29,6 +29,7 @@ const statusServiceMock = {
   getAllowedTransitions: jest.fn(),
   getNonTerminalCodes: jest.fn(),
   getNotificationType: jest.fn(),
+  getSlaPhase: jest.fn(),
 }
 
 const coiServiceMock = {

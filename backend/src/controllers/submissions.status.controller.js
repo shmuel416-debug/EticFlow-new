@@ -524,8 +524,9 @@ export async function recordDecision(req, res, next) {
     if (!newStatus) return next(new AppError('Invalid decision value', 'VALIDATION_ERROR', 400))
     await assertTransitionAllowed(sub, newStatus, activeRole)
 
+    const submissionTrack = sub.track ?? 'FULL'
     const { decisionModel, quorum } = await getCommitteeDecisionSettings()
-    const requiresCommitteeVote = resolveRequiresCommitteeVote(req.body, decisionModel, sub.track)
+    const requiresCommitteeVote = resolveRequiresCommitteeVote(req.body, decisionModel, submissionTrack)
     if (requiresCommitteeVote) {
       await assertCommitteeDecisionReady(sub.id, req.body.decision, quorum)
     }
@@ -534,7 +535,7 @@ export async function recordDecision(req, res, next) {
       where: { id: sub.id },
       data: {
         status: newStatus,
-        ...(newStatus === 'APPROVED' ? { approvalRoute: resolveApprovalRoute(sub.track, requiresCommitteeVote) } : {}),
+        ...(newStatus === 'APPROVED' ? { approvalRoute: resolveApprovalRoute(submissionTrack, requiresCommitteeVote) } : {}),
       },
     })]
 
