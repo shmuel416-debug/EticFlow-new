@@ -20,6 +20,7 @@ const prismaMock = {
 const statusServiceMock = {
   can: jest.fn(),
   getAllowedTransitions: jest.fn(),
+  getNonTerminalCodes: jest.fn(),
 }
 
 const notificationServiceMock = {
@@ -32,6 +33,7 @@ const slaServiceMock = {
 
 const coiServiceMock = {
   hasConflict: jest.fn(),
+  buildReviewerConflictExclusion: jest.fn(),
 }
 
 jest.unstable_mockModule('../src/config/database.js', () => ({
@@ -72,6 +74,13 @@ describe('submissions.status assignReviewer', () => {
     statusServiceMock.getAllowedTransitions.mockResolvedValue({
       next: ['ASSIGNED'],
       transitions: [{ fromCode: 'IN_TRIAGE', toCode: 'ASSIGNED', allowedRoles: ['SECRETARY'] }],
+    })
+    statusServiceMock.getNonTerminalCodes.mockResolvedValue(['SUBMITTED', 'IN_REVIEW'])
+    coiServiceMock.buildReviewerConflictExclusion.mockResolvedValue({
+      blockAll: false,
+      submissionIds: [],
+      userIds: ['sec-1'],
+      departments: [],
     })
     prismaMock.submission.findFirst.mockResolvedValue({
       id: 'sub-1',

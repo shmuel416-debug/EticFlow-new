@@ -9,6 +9,12 @@ const prismaMock = {
     findFirst: jest.fn(),
     update: jest.fn(),
   },
+  submissionVote: {
+    findMany: jest.fn(),
+  },
+  institutionSetting: {
+    findMany: jest.fn(),
+  },
   comment: {
     create: jest.fn(),
   },
@@ -18,6 +24,7 @@ const prismaMock = {
 const statusServiceMock = {
   can: jest.fn(),
   getAllowedTransitions: jest.fn(),
+  getNonTerminalCodes: jest.fn(),
 }
 
 const notificationServiceMock = {
@@ -59,7 +66,7 @@ function makeContext(body = {}) {
     params: { id: 'sub-1' },
     body: {
       decision: 'APPROVED',
-      requiresCommittee: true,
+      requiresCommittee: false,
       ...body,
     },
     user: { id: 'chair-1', roles: ['CHAIRMAN'], activeRole: 'CHAIRMAN' },
@@ -74,6 +81,7 @@ describe('submissions.status recordDecision chairman-final', () => {
     jest.clearAllMocks()
     statusServiceMock.can.mockResolvedValue(true)
     statusServiceMock.getAllowedTransitions.mockResolvedValue({ next: ['APPROVED'] })
+    statusServiceMock.getNonTerminalCodes.mockResolvedValue(['SUBMITTED', 'IN_REVIEW'])
     prismaMock.submission.findFirst
       .mockResolvedValueOnce({
         id: 'sub-1',
@@ -84,8 +92,17 @@ describe('submissions.status recordDecision chairman-final', () => {
       .mockResolvedValueOnce({
         id: 'sub-1',
         status: 'APPROVED',
-        approvalRoute: 'EXPEDITED',
+        approvalRoute: 'COMMITTEE',
       })
+    prismaMock.institutionSetting.findMany.mockResolvedValue([
+      { key: 'decision_model', value: 'IRB_FULL' },
+      { key: 'committee_quorum_min_votes', value: '3' },
+    ])
+    prismaMock.submissionVote.findMany.mockResolvedValue([
+      { decision: 'APPROVED' },
+      { decision: 'APPROVED' },
+      { decision: 'REJECTED' },
+    ])
     prismaMock.$transaction.mockImplementation(async (ops) => {
       if (typeof ops === 'function') return ops(prismaMock)
       await Promise.all(ops)
@@ -96,18 +113,33 @@ describe('submissions.status recordDecision chairman-final', () => {
     slaServiceMock.setDueDates.mockResolvedValue(undefined)
   })
 
-  test('approves without committee quorum even when requiresCommittee is true', async () => {
-    const { req, res, next } = makeContext({ requiresCommittee: true })
+  test('blocks full-review approval when committee quorum is missing despite client opt-out', async () => {
+    prismaMock.submissionVote.findMany.mockResolvedValue([
+      { decision: 'APPROVED' },
+      { decision: 'APPROVED' },
+    ])
+    const { req, res, next } = makeContext({ requiresCommittee: false })
+    await recordDecision(req, res, next)
+
+    expect(prismaMock.$transaction).not.toHaveBeenCalled()
+    expect(prismaMock.submission.update).not.toHaveBeenCalled()
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(next.mock.calls[0][0].code).toBe('COMMITTEE_QUORUM_NOT_MET')
+    expect(res.json).not.toHaveBeenCalled()
+  })
+
+  test('approves full-review submission only after committee quorum and stamps committee route', async () => {
+    const { req, res, next } = makeContext({ requiresCommittee: false })
     await recordDecision(req, res, next)
 
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(1)
     expect(prismaMock.submission.update).toHaveBeenCalledWith({
       where: { id: 'sub-1' },
-      data: { status: 'APPROVED', approvalRoute: 'EXPEDITED' },
+      data: { status: 'APPROVED', approvalRoute: 'COMMITTEE' },
     })
     expect(next).not.toHaveBeenCalled()
     expect(res.json).toHaveBeenCalledWith({
-      submission: expect.objectContaining({ status: 'APPROVED', approvalRoute: 'EXPEDITED' }),
+      submission: expect.objectContaining({ status: 'APPROVED', approvalRoute: 'COMMITTEE' }),
     })
   })
 })
