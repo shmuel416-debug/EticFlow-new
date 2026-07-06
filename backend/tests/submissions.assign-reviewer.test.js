@@ -46,6 +46,7 @@ jest.unstable_mockModule('../src/services/coi.service.js', () => coiServiceMock)
 jest.unstable_mockModule('../src/services/review-round.service.js', () => ({
   ensureCurrentRound: jest.fn().mockResolvedValue({ id: 'round-1' }),
   closeCurrentRound: jest.fn(),
+  getPreviousRound: jest.fn(),
   openNextRound: jest.fn(),
 }))
 jest.unstable_mockModule('../src/services/reviewerChecklist.service.js', () => ({

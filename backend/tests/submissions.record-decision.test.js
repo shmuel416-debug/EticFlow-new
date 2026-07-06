@@ -38,6 +38,7 @@ const slaServiceMock = {
 const reviewRoundServiceMock = {
   ensureCurrentRound: jest.fn(),
   closeCurrentRound: jest.fn(),
+  getPreviousRound: jest.fn(),
   openNextRound: jest.fn(),
 }
 
