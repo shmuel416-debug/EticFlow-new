@@ -80,6 +80,7 @@ function makeContext(body = {}) {
 describe('submissions.status recordDecision chairman-final', () => {
   beforeEach(() => {
     jest.clearAllMocks()
+    prismaMock.submission.findFirst.mockReset()
     statusServiceMock.can.mockResolvedValue(true)
     statusServiceMock.getAllowedTransitions.mockResolvedValue({ next: ['APPROVED'] })
     statusServiceMock.getNonTerminalCodes.mockResolvedValue(['SUBMITTED', 'IN_REVIEW'])
