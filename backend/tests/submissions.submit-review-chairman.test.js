@@ -18,6 +18,7 @@ const prismaMock = {
 const statusServiceMock = {
   can: jest.fn(),
   getAllowedTransitions: jest.fn(),
+  getNonTerminalCodes: jest.fn(),
 }
 
 const notificationServiceMock = {
@@ -30,6 +31,7 @@ const slaServiceMock = {
 
 const coiServiceMock = {
   hasConflict: jest.fn(),
+  buildReviewerConflictExclusion: jest.fn(),
 }
 
 jest.unstable_mockModule('../src/config/database.js', () => ({
@@ -65,6 +67,13 @@ describe('submissions.status submitReview chairman support', () => {
   beforeEach(() => {
     jest.clearAllMocks()
     statusServiceMock.can.mockResolvedValue(false)
+    statusServiceMock.getNonTerminalCodes.mockResolvedValue(['SUBMITTED', 'IN_REVIEW'])
+    coiServiceMock.buildReviewerConflictExclusion.mockResolvedValue({
+      blockAll: false,
+      submissionIds: [],
+      userIds: [],
+      departments: [],
+    })
     prismaMock.comment.create.mockResolvedValue({ id: 'c-1' })
     prismaMock.submission.update.mockResolvedValue({ id: 'sub-1', status: 'IN_REVIEW' })
     prismaMock.$transaction.mockResolvedValue(undefined)
@@ -115,5 +124,26 @@ describe('submissions.status submitReview chairman support', () => {
     expect(prismaMock.$transaction).not.toHaveBeenCalled()
     expect(next).toHaveBeenCalledTimes(1)
     expect(next.mock.calls[0][0].code).toBe('FORBIDDEN')
+  })
+
+  test('blocks legacy review submission when a secondary reviewer is assigned', async () => {
+    prismaMock.submission.findFirst.mockResolvedValue({
+      id: 'sub-1',
+      status: 'ASSIGNED_SECONDARY',
+      authorId: 'author-1',
+      reviewerId: 'chair-1',
+      secondaryReviewerId: 'rev-2',
+      author: { id: 'author-1' },
+      reviewer: { id: 'chair-1' },
+      secondaryReviewer: { id: 'rev-2' },
+    })
+
+    const { req, res, next } = makeContext()
+    await submitReview(req, res, next)
+
+    expect(prismaMock.$transaction).not.toHaveBeenCalled()
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(next.mock.calls[0][0].code).toBe('DUAL_REVIEW_CHECKLIST_REQUIRED')
+    expect(res.json).not.toHaveBeenCalled()
   })
 })

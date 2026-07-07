@@ -108,25 +108,18 @@ function materializeTemplate(template, context) {
 }
 
 /**
- * Clamps approval template text to keep a single-page layout.
- * Prevents long user-customized copy from spilling into extra pages.
+ * Normalizes approval template text without dropping legally meaningful content.
  * @param {ReturnType<typeof getDefaultApprovalTemplate>} template
  * @returns {ReturnType<typeof getDefaultApprovalTemplate>}
  */
 function fitApprovalTemplateToSinglePage(template) {
-  const trimWithEllipsis = (value, max) => {
-    if (typeof value !== 'string') return ''
-    const trimmed = value.trim()
-    return trimmed.length > max ? `${trimmed.slice(0, max - 1).trim()}…` : trimmed
-  }
   return {
     ...template,
-    intro: trimWithEllipsis(template.intro, 720),
+    intro: String(template.intro ?? '').trim(),
     conditions: (template.conditions || [])
-      .slice(0, 4)
-      .map((line) => trimWithEllipsis(line, 170))
+      .map((line) => String(line ?? '').trim())
       .filter(Boolean),
-    legalFooter: trimWithEllipsis(template.legalFooter, 220),
+    legalFooter: String(template.legalFooter ?? '').trim(),
   }
 }
 
