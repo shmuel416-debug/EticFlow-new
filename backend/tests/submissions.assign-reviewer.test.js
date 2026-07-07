@@ -20,6 +20,7 @@ const prismaMock = {
 const statusServiceMock = {
   can: jest.fn(),
   getAllowedTransitions: jest.fn(),
+  getNonTerminalCodes: jest.fn(),
 }
 
 const notificationServiceMock = {
@@ -32,6 +33,7 @@ const slaServiceMock = {
 
 const coiServiceMock = {
   hasConflict: jest.fn(),
+  buildReviewerConflictExclusion: jest.fn(),
 }
 
 jest.unstable_mockModule('../src/config/database.js', () => ({
@@ -45,6 +47,7 @@ jest.unstable_mockModule('../src/services/review-round.service.js', () => ({
   ensureCurrentRound: jest.fn().mockResolvedValue({ id: 'round-1' }),
   closeCurrentRound: jest.fn(),
   openNextRound: jest.fn(),
+  getPreviousRound: jest.fn(),
 }))
 jest.unstable_mockModule('../src/services/reviewerChecklist.service.js', () => ({
   getOrCreateReview: jest.fn().mockResolvedValue({ id: 'review-1' }),
@@ -69,6 +72,7 @@ describe('submissions.status assignReviewer', () => {
   beforeEach(() => {
     jest.clearAllMocks()
     statusServiceMock.can.mockResolvedValue(true)
+    statusServiceMock.getNonTerminalCodes.mockResolvedValue(['SUBMITTED', 'IN_REVIEW'])
     statusServiceMock.getAllowedTransitions.mockResolvedValue({
       next: ['ASSIGNED'],
       transitions: [{ fromCode: 'IN_TRIAGE', toCode: 'ASSIGNED', allowedRoles: ['SECRETARY'] }],
@@ -89,6 +93,12 @@ describe('submissions.status assignReviewer', () => {
     prismaMock.submission.update.mockResolvedValue({ id: 'sub-1', reviewerId: 'rev-1', status: 'ASSIGNED' })
     prismaMock.reviewRound.update.mockResolvedValue({ id: 'round-1' })
     coiServiceMock.hasConflict.mockResolvedValue({ conflict: false, reasons: [] })
+    coiServiceMock.buildReviewerConflictExclusion.mockResolvedValue({
+      blockAll: false,
+      submissionIds: [],
+      userIds: [],
+      departments: [],
+    })
     notificationServiceMock.notifyStatusChange.mockResolvedValue(undefined)
     slaServiceMock.setDueDates.mockResolvedValue(undefined)
   })
