@@ -18,6 +18,7 @@ import { getRequestRole, hasAnyRole } from '../utils/roles.js'
 import { roleFilter } from './submissions.controller.js'
 import path     from 'path'
 import fs       from 'fs'
+import { randomUUID } from 'crypto'
 
 // ─────────────────────────────────────────────
 // HELPERS
@@ -73,6 +74,26 @@ function sanitizeName(originalName) {
 }
 
 /**
+ * Builds a unique storage filename while preserving the display extension.
+ * @param {string} filename
+ * @returns {string}
+ */
+function buildStoredFilename(filename) {
+  const ext = path.extname(filename)
+  const base = path.basename(filename, ext).slice(0, 80) || 'document'
+  return `${base}-${randomUUID()}${ext}`
+}
+
+/**
+ * Returns true when the active role may read committee protocol documents.
+ * @param {{ activeRole?: string }} user
+ * @returns {boolean}
+ */
+function canAccessProtocolDocument(user) {
+  return ['SECRETARY', 'CHAIRMAN', 'ADMIN'].includes(user.activeRole ?? 'RESEARCHER')
+}
+
+/**
  * Resolves and validates document access for current user.
  * @param {import('express').Request} req
  * @param {string} id
@@ -81,13 +102,19 @@ function sanitizeName(originalName) {
 async function resolveDocumentForRead(req, id) {
   const doc = await prisma.document.findUnique({
     where:   { id },
-    include: { submission: true },
+    include: { submission: true, protocol: { select: { id: true, isActive: true } } },
   })
 
   if (!doc || !doc.isActive) {
     throw new AppError('Document not found', 'NOT_FOUND', 404)
   }
   if (doc.submission && !(await canAccess(req.user, doc.submission))) {
+    throw new AppError('Forbidden', 'FORBIDDEN', 403)
+  }
+  if (doc.protocol && (!doc.protocol.isActive || !canAccessProtocolDocument(req.user))) {
+    throw new AppError('Forbidden', 'FORBIDDEN', 403)
+  }
+  if (!doc.submission && !doc.protocol) {
     throw new AppError('Forbidden', 'FORBIDDEN', 403)
   }
 
@@ -137,7 +164,7 @@ export async function upload(req, res, next) {
       }
 
       const filename    = sanitizeName(file.originalname)
-      const storagePath = await saveFile(subId, filename, file.buffer)
+      const storagePath = await saveFile(subId, buildStoredFilename(filename), file.buffer)
 
       const doc = await prisma.document.create({
         data: {
