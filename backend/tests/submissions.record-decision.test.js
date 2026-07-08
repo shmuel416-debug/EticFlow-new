@@ -80,7 +80,7 @@ function makeContext(body = {}) {
 
 describe('submissions.status recordDecision committee gates', () => {
   beforeEach(() => {
-    jest.clearAllMocks()
+    jest.resetAllMocks()
     statusServiceMock.can.mockResolvedValue(true)
     statusServiceMock.getAllowedTransitions.mockResolvedValue({ next: ['APPROVED'] })
     statusServiceMock.getNonTerminalCodes.mockResolvedValue(['SUBMITTED', 'IN_REVIEW'])
@@ -185,7 +185,7 @@ describe('submissions.status recordDecision committee gates', () => {
 
 describe('submissions.status committee vote visibility', () => {
   beforeEach(() => {
-    jest.clearAllMocks()
+    jest.resetAllMocks()
     statusServiceMock.getNonTerminalCodes.mockResolvedValue(['SUBMITTED', 'IN_REVIEW'])
     prismaMock.institutionSetting.findUnique.mockResolvedValue({ value: 'false' })
     prismaMock.submission.findFirst.mockResolvedValue(null)
