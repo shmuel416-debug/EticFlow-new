@@ -16,6 +16,7 @@ import CommentThread from '../../components/submissions/CommentThread'
 import FieldReviewGrid from '../../components/submissions/FieldReviewGrid'
 import FieldReviewSummary from '../../components/submissions/FieldReviewSummary'
 import AiPanel from '../../components/submissions/AiPanel'
+import CommitteeVotePanel from '../../components/submissions/CommitteeVotePanel'
 import DocumentList from '../../components/submissions/DocumentList'
 import {
   PageHeader,
@@ -200,6 +201,11 @@ export default function ReviewDetailPage() {
 
       {/* Peer reviews: all committee members can see reviewer 1 & 2's submitted reviews. */}
       <FieldReviewSummary submissionId={submission?.id} />
+
+      <CommitteeVotePanel
+        submissionId={submission?.id}
+        canVote={submission?.status === 'IN_REVIEW' || submission?.status === 'PENDING_REVISION'}
+      />
 
       <Card as="section">
         <CardHeader title={t('documents.sectionTitle')} />
