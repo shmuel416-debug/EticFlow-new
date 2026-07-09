@@ -119,11 +119,36 @@ export function AuthProvider({ children }) {
   const { i18n } = useTranslation()
   const [user, setUser]               = useState(() => getInitialUserFromToken())
   const [loading]                     = useState(false)
+  const [impersonation, setImpersonation] = useState(() => getInitialImpersonation()) // { originalUser, originalToken }
   const userRef = useRef(user)
+  /** Holds the original token during impersonation so we can restore it. */
+  const originalTokenRef = useRef(null)
 
   useEffect(() => {
     userRef.current = user
   }, [user])
+
+  /**
+   * Clears any stored impersonation metadata and in-memory restoration token.
+   * @returns {void}
+   */
+  const clearImpersonationSession = useCallback(() => {
+    setImpersonation(null)
+    sessionStorage.removeItem(IMPERSONATION_STORAGE_KEY)
+    originalTokenRef.current = null
+  }, [])
+
+  useEffect(() => {
+    if (impersonation?.originalToken && !originalTokenRef.current) {
+      originalTokenRef.current = impersonation.originalToken
+    }
+  }, [impersonation?.originalToken])
+
+  /** Apply direction + lang to <html> element */
+  const applyDirection = useCallback((lang) => {
+    document.documentElement.lang = lang
+    document.documentElement.dir  = lang === 'he' ? 'rtl' : 'ltr'
+  }, [])
 
   /**
    * Applies auth payload to memory and React state.
@@ -176,23 +201,6 @@ export function AuthProvider({ children }) {
     return true
   }, [refreshSession])
 
-  const [impersonation, setImpersonation] = useState(() => getInitialImpersonation()) // { originalUser, originalToken }
-
-  /** Holds the original token during impersonation so we can restore it. */
-  const originalTokenRef = useRef(null)
-
-  useEffect(() => {
-    if (impersonation?.originalToken && !originalTokenRef.current) {
-      originalTokenRef.current = impersonation.originalToken
-    }
-  }, [impersonation?.originalToken])
-
-  /** Apply direction + lang to <html> element */
-  const applyDirection = useCallback((lang) => {
-    document.documentElement.lang = lang
-    document.documentElement.dir  = lang === 'he' ? 'rtl' : 'ltr'
-  }, [])
-
   /** Switch UI language and persist to localStorage */
   const changeLanguage = useCallback((lang) => {
     i18n.changeLanguage(lang)
@@ -211,13 +219,11 @@ export function AuthProvider({ children }) {
     function onSessionExpired() {
       setToken(null)
       setUser(null)
-      setImpersonation(null)
-      sessionStorage.removeItem(IMPERSONATION_STORAGE_KEY)
-      originalTokenRef.current = null
+      clearImpersonationSession()
     }
     window.addEventListener('ef:session-expired', onSessionExpired)
     return () => window.removeEventListener('ef:session-expired', onSessionExpired)
-  }, [])
+  }, [clearImpersonationSession])
 
   useEffect(() => {
     persistActiveRole(user?.activeRole || null)
@@ -231,14 +237,8 @@ export function AuthProvider({ children }) {
    */
   async function login(email, password) {
     const { data } = await api.post('/auth/login', { email, password })
-    setToken(data.token)
-    const roles = Array.isArray(data.user.roles) ? data.user.roles : [data.user.role || 'RESEARCHER']
-    const preferredRole = localStorage.getItem(ACTIVE_ROLE_STORAGE_KEY)
-    const activeRole = resolveStoredActiveRole(roles, preferredRole)
-    persistActiveRole(activeRole)
-    const nextUser = { ...data.user, roles, activeRole, role: activeRole, mustChangePassword: !!data.user.mustChangePassword }
-    setUser(nextUser)
-    return nextUser
+    clearImpersonationSession()
+    return applySessionPayload(data)
   }
 
   /**
@@ -259,6 +259,7 @@ export function AuthProvider({ children }) {
    * @returns {void}
    */
   const loginWithToken = useCallback((token) => {
+    clearImpersonationSession()
     setToken(token)
     const payload = decodePayload(token)
     const roles = Array.isArray(payload.roles) && payload.roles.length > 0
@@ -268,7 +269,7 @@ export function AuthProvider({ children }) {
     const activeRole = resolveStoredActiveRole(roles, preferredRole)
     persistActiveRole(activeRole)
     setUser({ id: payload.id, email: payload.email, roles, activeRole, role: activeRole, mustChangePassword: !!payload.mustChangePassword })
-  }, [])
+  }, [clearImpersonationSession])
 
   /**
    * Clears auth state and removes JWT from memory.
@@ -277,8 +278,7 @@ export function AuthProvider({ children }) {
     setToken(null)
     persistActiveRole(null)
     setUser(null)
-    setImpersonation(null)
-    originalTokenRef.current = null
+    clearImpersonationSession()
   }
 
   /**

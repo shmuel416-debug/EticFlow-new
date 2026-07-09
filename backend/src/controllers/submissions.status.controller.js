@@ -11,7 +11,7 @@ import { AppError } from '../utils/errors.js'
 import { notifyStatusChange } from '../services/notification.service.js'
 import { setDueDates } from '../services/sla.service.js'
 import { can, getAllowedTransitions } from '../services/status.service.js'
-import { getRequestRole } from '../utils/roles.js'
+import { getRequestRole, hasAnyRole } from '../utils/roles.js'
 import { hasConflict } from '../services/coi.service.js'
 import { getOrCreateReview } from '../services/reviewerChecklist.service.js'
 import { ensureCurrentRound, closeCurrentRound, openNextRound } from '../services/review-round.service.js'
@@ -100,12 +100,130 @@ function summarizeVotes(votes) {
  * Resolves whether committee voting must be enforced for this decision.
  * @param {{ decision: string, requiresCommittee?: boolean }} payload
  * @param {string} decisionModel
+ * @param {{ track?: string }} submission
  * @returns {boolean}
  */
-function resolveRequiresCommitteeVote(payload, decisionModel) {
+function resolveRequiresCommitteeVote(payload, decisionModel, submission) {
   if (payload.decision === 'REVISION_REQUIRED') return false
-  if (typeof payload.requiresCommittee === 'boolean') return payload.requiresCommittee
-  return decisionModel === 'IRB_FULL'
+  return decisionModel === 'IRB_FULL' && submission.track === 'FULL'
+}
+
+/**
+ * Checks whether a user is currently assigned as a reviewer on a submission.
+ * @param {{ reviewerId?: string|null, secondaryReviewerId?: string|null }} submission
+ * @param {string} userId
+ * @returns {boolean}
+ */
+function isAssignedReviewer(submission, userId) {
+  return submission.reviewerId === userId || submission.secondaryReviewerId === userId
+}
+
+/**
+ * Resolves active agenda attendance for a submission and user.
+ * @param {string} submissionId
+ * @param {string} userId
+ * @returns {Promise<{ agendaItem: object|null, attendee: object|null }>}
+ */
+async function getAgendaAttendance(submissionId, userId) {
+  const agendaItem = await findActiveAgendaItem(submissionId)
+  if (!agendaItem) return { agendaItem: null, attendee: null }
+  const attendee = await prisma.meetingAttendee.findFirst({
+    where: { meetingId: agendaItem.meetingId, userId, isActive: true },
+  })
+  return { agendaItem, attendee }
+}
+
+/**
+ * Ensures meeting-enforced voting can happen for this user.
+ * @param {{ id: string }} submission
+ * @param {{ id: string }} user
+ * @returns {Promise<string>}
+ */
+async function ensureMeetingVotingAccess(submission, user) {
+  const { agendaItem, attendee } = await getAgendaAttendance(submission.id, user.id)
+  if (!agendaItem) {
+    throw new AppError('Submission is not on an active meeting agenda', 'NOT_ON_AGENDA', 400)
+  }
+  if (!attendee) {
+    throw new AppError('Only invited meeting participants may vote', 'NOT_MEETING_ATTENDEE', 403)
+  }
+  return agendaItem.meetingId
+}
+
+/**
+ * Resolves the meeting id to store for an authorized vote, or null.
+ * @param {{ id: string, reviewerId?: string|null, secondaryReviewerId?: string|null }} submission
+ * @param {{ id: string, roles?: string[], role?: string }} user
+ * @param {boolean} enforceMeetingVoting
+ * @returns {Promise<string|null>}
+ */
+async function resolveVoteAccess(submission, user, enforceMeetingVoting) {
+  if (enforceMeetingVoting) return ensureMeetingVotingAccess(submission, user)
+  if (hasAnyRole(user, 'ADMIN') || isAssignedReviewer(submission, user.id)) return null
+  const { agendaItem, attendee } = await getAgendaAttendance(submission.id, user.id)
+  if (agendaItem && attendee) return agendaItem.meetingId
+  throw AppError.forbidden()
+}
+
+/**
+ * Ensures the request role may read committee votes for this submission.
+ * @param {{ id: string, reviewerId?: string|null, secondaryReviewerId?: string|null }} submission
+ * @param {import('express').Request} req
+ * @returns {Promise<void>}
+ */
+async function ensureVoteReadAccess(submission, req) {
+  const activeRole = getRequestRole(req)
+  if (['SECRETARY', 'CHAIRMAN', 'ADMIN'].includes(activeRole)) return
+  await resolveVoteAccess(submission, req.user, false)
+}
+
+/**
+ * Returns vote count for a final decision payload.
+ * @param {string} decision
+ * @param {{ approved: number, rejected: number, revisionRequired: number }} tally
+ * @returns {number}
+ */
+function getDecisionVoteCount(decision, tally) {
+  if (decision === 'APPROVED') return tally.approved
+  if (decision === 'REJECTED') return tally.rejected
+  return tally.revisionRequired
+}
+
+/**
+ * Returns whether the requested decision has more votes than alternatives.
+ * @param {string} decision
+ * @param {{ approved: number, rejected: number, revisionRequired: number }} tally
+ * @returns {boolean}
+ */
+function hasDecisionMajority(decision, tally) {
+  if (decision === 'APPROVED') {
+    return tally.approved > tally.rejected && tally.approved > tally.revisionRequired
+  }
+  if (decision === 'REJECTED') {
+    return tally.rejected > tally.approved && tally.rejected > tally.revisionRequired
+  }
+  return tally.revisionRequired > tally.approved && tally.revisionRequired > tally.rejected
+}
+
+/**
+ * Verifies that committee votes support the requested final decision.
+ * @param {{ id: string }} submission
+ * @param {string} decision
+ * @param {number} quorum
+ * @returns {Promise<void>}
+ */
+async function assertCommitteeDecisionSupported(submission, decision, quorum) {
+  const votes = await prisma.submissionVote.findMany({
+    where: { submissionId: submission.id },
+    select: { decision: true },
+  })
+  const tally = summarizeVotes(votes)
+  if (tally.total < quorum) {
+    throw new AppError('Committee quorum was not met', 'QUORUM_NOT_MET', 400, { quorum, total: tally.total })
+  }
+  if (getDecisionVoteCount(decision, tally) === 0 || !hasDecisionMajority(decision, tally)) {
+    throw new AppError('Decision does not match committee vote majority', 'VOTE_MAJORITY_MISMATCH', 400, { tally })
+  }
 }
 
 /**
@@ -358,24 +476,7 @@ export async function recordVote(req, res, next) {
       return next(new AppError('Voting is allowed only during review phases', 'INVALID_TRANSITION', 400))
     }
 
-    let meetingId = null
-    if (await isMeetingVotingEnforced()) {
-      const agendaItem = await findActiveAgendaItem(sub.id)
-      if (!agendaItem) {
-        return next(new AppError('Submission is not on an active meeting agenda', 'NOT_ON_AGENDA', 400))
-      }
-      const attendee = await prisma.meetingAttendee.findFirst({
-        where: {
-          meetingId: agendaItem.meetingId,
-          userId: req.user.id,
-          isActive: true,
-        },
-      })
-      if (!attendee) {
-        return next(new AppError('Only invited meeting participants may vote', 'NOT_MEETING_ATTENDEE', 403))
-      }
-      meetingId = agendaItem.meetingId
-    }
+    const meetingId = await resolveVoteAccess(sub, req.user, await isMeetingVotingEnforced())
 
     const vote = await prisma.submissionVote.upsert({
       where: {
@@ -415,6 +516,7 @@ export async function recordVote(req, res, next) {
 export async function getVotes(req, res, next) {
   try {
     const sub = await findOrFail(req.params.id)
+    await ensureVoteReadAccess(sub, req)
     const { decisionModel, quorum } = await getCommitteeDecisionSettings()
     const votes = await prisma.submissionVote.findMany({
       where: { submissionId: sub.id },
@@ -462,11 +564,18 @@ export async function recordDecision(req, res, next) {
     if (!newStatus) return next(new AppError('Invalid decision value', 'VALIDATION_ERROR', 400))
     await assertTransitionAllowed(sub, newStatus, activeRole)
 
+    const { decisionModel, quorum } = await getCommitteeDecisionSettings()
+    const requiresCommitteeVote = resolveRequiresCommitteeVote(req.body, decisionModel, sub)
+    if (requiresCommitteeVote) {
+      await assertCommitteeDecisionSupported(sub, req.body.decision, quorum)
+    }
+    const approvalRoute = requiresCommitteeVote ? 'COMMITTEE' : 'EXPEDITED'
+
     const ops = [prisma.submission.update({
       where: { id: sub.id },
       data: {
         status: newStatus,
-        ...(newStatus === 'APPROVED' ? { approvalRoute: 'EXPEDITED' } : {}),
+        ...(newStatus === 'APPROVED' ? { approvalRoute } : {}),
       },
     })]
 
