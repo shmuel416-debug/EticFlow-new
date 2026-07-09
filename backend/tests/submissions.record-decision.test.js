@@ -89,7 +89,7 @@ function makeContext(body = {}, user = { id: 'chair-1', roles: ['CHAIRMAN'], act
 
 describe('submissions.status recordDecision chairman-final', () => {
   beforeEach(() => {
-    jest.clearAllMocks()
+    jest.resetAllMocks()
     statusServiceMock.can.mockResolvedValue(true)
     statusServiceMock.getAllowedTransitions.mockResolvedValue({ next: ['APPROVED'] })
     prismaMock.institutionSetting.findMany.mockResolvedValue([
