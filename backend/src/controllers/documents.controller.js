@@ -18,6 +18,7 @@ import { getRequestRole, hasAnyRole } from '../utils/roles.js'
 import { roleFilter } from './submissions.controller.js'
 import path     from 'path'
 import fs       from 'fs'
+import { randomUUID } from 'crypto'
 
 // ─────────────────────────────────────────────
 // HELPERS
@@ -63,6 +64,15 @@ async function canWrite(user, submission) {
 }
 
 /**
+ * Returns true when the active role may read protocol-generated documents.
+ * @param {{ activeRole?: string }} user
+ * @returns {boolean}
+ */
+function canAccessProtocolDocument(user) {
+  return ['SECRETARY', 'CHAIRMAN', 'ADMIN'].includes(user.activeRole ?? 'RESEARCHER')
+}
+
+/**
  * Sanitizes an uploaded filename: strips path traversal, keeps extension.
  * @param {string} originalName
  * @returns {string}
@@ -70,6 +80,16 @@ async function canWrite(user, submission) {
 function sanitizeName(originalName) {
   const base = path.basename(originalName)
   return base.replace(/[^a-zA-Z0-9א-תёА-я._\- ]/g, '_').slice(0, 200)
+}
+
+/**
+ * Builds a collision-resistant stored filename while preserving extension.
+ * @param {string} originalName
+ * @returns {string}
+ */
+function buildStoredFilename(originalName) {
+  const filename = sanitizeName(originalName)
+  return `${randomUUID()}-${filename}`
 }
 
 /**
@@ -81,13 +101,19 @@ function sanitizeName(originalName) {
 async function resolveDocumentForRead(req, id) {
   const doc = await prisma.document.findUnique({
     where:   { id },
-    include: { submission: true },
+    include: { submission: true, protocol: { select: { id: true } } },
   })
 
   if (!doc || !doc.isActive) {
     throw new AppError('Document not found', 'NOT_FOUND', 404)
   }
   if (doc.submission && !(await canAccess(req.user, doc.submission))) {
+    throw new AppError('Forbidden', 'FORBIDDEN', 403)
+  }
+  if (!doc.submission && doc.protocol && !canAccessProtocolDocument(req.user)) {
+    throw new AppError('Forbidden', 'FORBIDDEN', 403)
+  }
+  if (!doc.submission && !doc.protocol) {
     throw new AppError('Forbidden', 'FORBIDDEN', 403)
   }
 
@@ -136,7 +162,7 @@ export async function upload(req, res, next) {
         throw new AppError(`Invalid file "${file.originalname}": ${validation.reason}`, validation.reason, 400)
       }
 
-      const filename    = sanitizeName(file.originalname)
+      const filename    = buildStoredFilename(file.originalname)
       const storagePath = await saveFile(subId, filename, file.buffer)
 
       const doc = await prisma.document.create({
