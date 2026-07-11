@@ -16,7 +16,6 @@ import { hasConflict } from '../services/coi.service.js'
 import { getOrCreateReview } from '../services/reviewerChecklist.service.js'
 import { ensureCurrentRound, closeCurrentRound, openNextRound } from '../services/review-round.service.js'
 import { generateApprovalLetter, generateRejectionLetter } from '../services/pdf.service.js'
-import { roleFilter } from './submissions.controller.js'
 
 const COMMITTEE_DECISION_SETTINGS_KEYS = ['decision_model', 'committee_quorum_min_votes', 'enforce_meeting_voting']
 
@@ -181,18 +180,6 @@ async function assertVoteAccess(req, submission) {
   if (isAssignedReviewer(submission, req.user)) return
   if (await isActiveMeetingAttendee(submission.id, req.user.id)) return
   throw AppError.forbidden()
-}
-
-/**
- * Throws when the requester cannot see the submission through normal visibility.
- * @param {import('express').Request} req
- * @param {string} submissionId
- * @returns {Promise<void>}
- */
-async function assertSubmissionVisibility(req, submissionId) {
-  const where = await roleFilter(req.user, getRequestRole(req), { id: submissionId })
-  const visible = await prisma.submission.findFirst({ where, select: { id: true } })
-  if (!visible) throw AppError.notFound('Submission')
 }
 
 /**
@@ -550,7 +537,6 @@ export async function recordDecision(req, res, next) {
     const newStatus  = STATUS_MAP[req.body.decision]
     if (!newStatus) return next(new AppError('Invalid decision value', 'VALIDATION_ERROR', 400))
     await assertTransitionAllowed(sub, newStatus, activeRole)
-    await assertSubmissionVisibility(req, sub.id)
 
     const { decisionModel, quorum } = await getCommitteeDecisionSettings()
     const requiresCommittee = resolveRequiresCommitteeVote(req.body, sub, decisionModel)

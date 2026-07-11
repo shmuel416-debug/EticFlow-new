@@ -93,7 +93,6 @@ describe('submissions.status recordDecision chairman-final', () => {
         track: 'FULL',
         applicationId: 'ETH-2026-001',
       })
-      .mockResolvedValueOnce({ id: 'sub-1' })
       .mockResolvedValueOnce({ id: 'sub-1', status: 'APPROVED', approvalRoute: 'COMMITTEE' })
     prismaMock.institutionSetting.findMany.mockResolvedValue([
       { key: 'decision_model', value: 'IRB_FULL' },
@@ -124,7 +123,6 @@ describe('submissions.status recordDecision chairman-final', () => {
         track: 'FULL',
         applicationId: 'ETH-2026-001',
       })
-      .mockResolvedValueOnce({ id: 'sub-1' })
     prismaMock.submissionVote.findMany.mockResolvedValue([{ decision: 'APPROVED' }])
 
     const { req, res, next } = makeContext({ requiresCommittee: false })
