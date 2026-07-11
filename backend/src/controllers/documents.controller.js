@@ -16,6 +16,7 @@ import { validateFile, saveFile, deleteFile, resolvePath } from '../services/sto
 import { can as canByStatusPermission } from '../services/status.service.js'
 import { getRequestRole, hasAnyRole } from '../utils/roles.js'
 import { roleFilter } from './submissions.controller.js'
+import { randomUUID } from 'crypto'
 import path     from 'path'
 import fs       from 'fs'
 
@@ -73,6 +74,15 @@ function sanitizeName(originalName) {
 }
 
 /**
+ * Returns true when the active role may read committee protocol documents.
+ * @param {import('express').Request} req
+ * @returns {boolean}
+ */
+function canAccessProtocolDocument(req) {
+  return ['SECRETARY', 'CHAIRMAN', 'ADMIN'].includes(getRequestRole(req))
+}
+
+/**
  * Resolves and validates document access for current user.
  * @param {import('express').Request} req
  * @param {string} id
@@ -81,13 +91,16 @@ function sanitizeName(originalName) {
 async function resolveDocumentForRead(req, id) {
   const doc = await prisma.document.findUnique({
     where:   { id },
-    include: { submission: true },
+    include: { submission: true, protocol: true },
   })
 
   if (!doc || !doc.isActive) {
     throw new AppError('Document not found', 'NOT_FOUND', 404)
   }
   if (doc.submission && !(await canAccess(req.user, doc.submission))) {
+    throw new AppError('Forbidden', 'FORBIDDEN', 403)
+  }
+  if (!doc.submission && (!doc.protocol || !canAccessProtocolDocument(req))) {
     throw new AppError('Forbidden', 'FORBIDDEN', 403)
   }
 
@@ -136,7 +149,7 @@ export async function upload(req, res, next) {
         throw new AppError(`Invalid file "${file.originalname}": ${validation.reason}`, validation.reason, 400)
       }
 
-      const filename    = sanitizeName(file.originalname)
+      const filename    = `${randomUUID()}-${sanitizeName(file.originalname)}`
       const storagePath = await saveFile(subId, filename, file.buffer)
 
       const doc = await prisma.document.create({

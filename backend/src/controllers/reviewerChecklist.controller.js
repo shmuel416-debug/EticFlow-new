@@ -7,9 +7,11 @@
 
 import { z } from 'zod';
 import * as service from '../services/reviewerChecklist.service.js';
-import { getRequestRole, hasAnyRole } from '../utils/roles.js';
+import prisma from '../config/database.js';
+import { getRequestRole } from '../utils/roles.js';
 import { hasConflict } from '../services/coi.service.js';
 import { AppError } from '../utils/errors.js';
+import { roleFilter } from './submissions.controller.js';
 
 // ─── Zod schemas ─────────────────────────────────────────────────────────────
 
@@ -66,6 +68,20 @@ const submitSchema = saveDraftSchema.extend({
     'EXEMPT', 'APPROVED', 'APPROVED_CONDITIONAL', 'REVISION_REQUIRED', 'REJECTED',
   ]),
 });
+
+/**
+ * Ensures reviewer callers can only inspect reviews for visible submissions.
+ * @param {import('express').Request} req
+ * @param {string} activeRole
+ * @returns {Promise<void>}
+ */
+async function assertReviewListAccess(req, activeRole) {
+  if (['SECRETARY', 'CHAIRMAN', 'ADMIN'].includes(activeRole)) return;
+  if (activeRole !== 'REVIEWER') throw AppError.forbidden();
+  const where = await roleFilter(req.user, activeRole, { id: req.params.id });
+  const visible = await prisma.submission.findFirst({ where, select: { id: true } });
+  if (!visible) throw AppError.notFound('Submission');
+}
 
 // ─── Admin: Template handlers ─────────────────────────────────────────────────
 
@@ -295,15 +311,16 @@ export async function submitReview(req, res, next) {
 export async function listSubmissionReviews(req, res, next) {
   try {
     const activeRole = getRequestRole(req);
-    const isStaff = hasAnyRole(req.user, 'SECRETARY', 'CHAIRMAN', 'ADMIN');
-    if (!isStaff && activeRole === 'REVIEWER') {
+    const isStaffView = ['SECRETARY', 'CHAIRMAN', 'ADMIN'].includes(activeRole);
+    await assertReviewListAccess(req, activeRole);
+    if (!isStaffView && activeRole === 'REVIEWER') {
       const conflictCheck = await hasConflict(req.user.id, req.params.id);
       if (conflictCheck.conflict) {
         return next(new AppError('Conflict of interest', 'COI_BLOCKED', 403, { reasons: conflictCheck.reasons }));
       }
     }
     const result = await service.listSubmissionReviewsForStaff(req.params.id, {
-      submittedOnly: !isStaff,
+      submittedOnly: !isStaffView,
     });
     res.json({ data: result });
   } catch (err) {

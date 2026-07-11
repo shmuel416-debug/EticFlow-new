@@ -9,6 +9,16 @@ const prismaMock = {
     findFirst: jest.fn(),
     update: jest.fn(),
   },
+  institutionSetting: {
+    findMany: jest.fn(),
+  },
+  submissionVote: {
+    findMany: jest.fn(),
+    upsert: jest.fn(),
+  },
+  meetingAgendaItem: {
+    findFirst: jest.fn(),
+  },
   comment: {
     create: jest.fn(),
   },
@@ -18,6 +28,7 @@ const prismaMock = {
 const statusServiceMock = {
   can: jest.fn(),
   getAllowedTransitions: jest.fn(),
+  getNonTerminalCodes: jest.fn(),
 }
 
 const notificationServiceMock = {
@@ -48,7 +59,7 @@ jest.unstable_mockModule('../src/services/sla.service.js', () => slaServiceMock)
 jest.unstable_mockModule('../src/services/review-round.service.js', () => reviewRoundServiceMock)
 jest.unstable_mockModule('../src/services/pdf.service.js', () => pdfServiceMock)
 
-const { recordDecision } = await import('../src/controllers/submissions.status.controller.js')
+const { recordDecision, recordVote } = await import('../src/controllers/submissions.status.controller.js')
 
 /**
  * Builds default request/response test objects.
@@ -81,11 +92,18 @@ describe('submissions.status recordDecision chairman-final', () => {
         track: 'FULL',
         applicationId: 'ETH-2026-001',
       })
-      .mockResolvedValueOnce({
-        id: 'sub-1',
-        status: 'APPROVED',
-        approvalRoute: 'EXPEDITED',
-      })
+      .mockResolvedValueOnce({ id: 'sub-1' })
+      .mockResolvedValueOnce({ id: 'sub-1', status: 'APPROVED', approvalRoute: 'COMMITTEE' })
+    prismaMock.institutionSetting.findMany.mockResolvedValue([
+      { key: 'decision_model', value: 'IRB_FULL' },
+      { key: 'committee_quorum_min_votes', value: '3' },
+    ])
+    prismaMock.submissionVote.findMany.mockResolvedValue([
+      { decision: 'APPROVED' },
+      { decision: 'APPROVED' },
+      { decision: 'REJECTED' },
+    ])
+    prismaMock.meetingAgendaItem.findFirst.mockResolvedValue(null)
     prismaMock.$transaction.mockImplementation(async (ops) => {
       if (typeof ops === 'function') return ops(prismaMock)
       await Promise.all(ops)
@@ -96,18 +114,64 @@ describe('submissions.status recordDecision chairman-final', () => {
     slaServiceMock.setDueDates.mockResolvedValue(undefined)
   })
 
-  test('approves without committee quorum even when requiresCommittee is true', async () => {
-    const { req, res, next } = makeContext({ requiresCommittee: true })
+  test('blocks full-review approval when committee quorum is missing even if client opts out', async () => {
+    prismaMock.submission.findFirst
+      .mockReset()
+      .mockResolvedValueOnce({
+        id: 'sub-1',
+        status: 'IN_REVIEW',
+        track: 'FULL',
+        applicationId: 'ETH-2026-001',
+      })
+      .mockResolvedValueOnce({ id: 'sub-1' })
+    prismaMock.submissionVote.findMany.mockResolvedValue([{ decision: 'APPROVED' }])
+
+    const { req, res, next } = makeContext({ requiresCommittee: false })
+    await recordDecision(req, res, next)
+
+    expect(prismaMock.$transaction).not.toHaveBeenCalled()
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(next.mock.calls[0][0].code).toBe('QUORUM_NOT_MET')
+    expect(res.json).not.toHaveBeenCalled()
+  })
+
+  test('approves committee-routed decision when quorum and majority match', async () => {
+    const { req, res, next } = makeContext({ requiresCommittee: false })
     await recordDecision(req, res, next)
 
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(1)
     expect(prismaMock.submission.update).toHaveBeenCalledWith({
       where: { id: 'sub-1' },
-      data: { status: 'APPROVED', approvalRoute: 'EXPEDITED' },
+      data: { status: 'APPROVED', approvalRoute: 'COMMITTEE' },
     })
     expect(next).not.toHaveBeenCalled()
     expect(res.json).toHaveBeenCalledWith({
-      submission: expect.objectContaining({ status: 'APPROVED', approvalRoute: 'EXPEDITED' }),
+      submission: expect.objectContaining({ status: 'APPROVED', approvalRoute: 'COMMITTEE' }),
     })
+  })
+
+  test('blocks unrelated reviewer from injecting a committee vote', async () => {
+    prismaMock.submission.findFirst
+      .mockReset()
+      .mockResolvedValueOnce({
+        id: 'sub-1',
+        status: 'IN_REVIEW',
+        reviewerId: 'assigned-reviewer',
+        secondaryReviewerId: null,
+      })
+    const req = {
+      params: { id: 'sub-1' },
+      body: { decision: 'APPROVED' },
+      user: { id: 'other-reviewer', roles: ['REVIEWER'], activeRole: 'REVIEWER' },
+    }
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn(), locals: {} }
+    const next = jest.fn()
+
+    await recordVote(req, res, next)
+
+    expect(prismaMock.submissionVote.upsert).not.toHaveBeenCalled()
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(next.mock.calls[0][0].code).toBe('FORBIDDEN')
+    expect(res.json).not.toHaveBeenCalled()
   })
 })
