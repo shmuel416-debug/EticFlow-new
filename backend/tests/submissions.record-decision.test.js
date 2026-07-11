@@ -43,6 +43,7 @@ const reviewRoundServiceMock = {
   ensureCurrentRound: jest.fn(),
   closeCurrentRound: jest.fn(),
   openNextRound: jest.fn(),
+  getPreviousRound: jest.fn(),
 }
 
 const pdfServiceMock = {
