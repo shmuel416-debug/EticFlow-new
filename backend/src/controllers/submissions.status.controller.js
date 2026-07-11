@@ -99,13 +99,87 @@ function summarizeVotes(votes) {
 /**
  * Resolves whether committee voting must be enforced for this decision.
  * @param {{ decision: string, requiresCommittee?: boolean }} payload
+ * @param {{ track?: string|null }} submission
  * @param {string} decisionModel
  * @returns {boolean}
  */
-function resolveRequiresCommitteeVote(payload, decisionModel) {
+function resolveRequiresCommitteeVote(payload, submission, decisionModel) {
   if (payload.decision === 'REVISION_REQUIRED') return false
-  if (typeof payload.requiresCommittee === 'boolean') return payload.requiresCommittee
-  return decisionModel === 'IRB_FULL'
+  const fullCommitteeModel = decisionModel === 'IRB_FULL' && (submission.track ?? 'FULL') === 'FULL'
+  return fullCommitteeModel || payload.requiresCommittee === true
+}
+
+/**
+ * Returns the winning committee recommendation when there is a single majority.
+ * @param {{ approved: number, rejected: number, revisionRequired: number }} tally
+ * @returns {string|null}
+ */
+function resolveMajorityDecision(tally) {
+  const decisions = [
+    ['APPROVED', tally.approved],
+    ['REJECTED', tally.rejected],
+    ['REVISION_REQUIRED', tally.revisionRequired],
+  ]
+  const maxVotes = Math.max(...decisions.map(([, count]) => count))
+  const winners = decisions.filter(([, count]) => count === maxVotes && count > 0)
+  return winners.length === 1 ? winners[0][0] : null
+}
+
+/**
+ * Enforces quorum and majority before a committee-routed final decision.
+ * @param {{ decision: string }} payload
+ * @param {{ total: number, approved: number, rejected: number, revisionRequired: number }} tally
+ * @param {number} quorum
+ * @returns {void}
+ */
+function assertCommitteeDecision(payload, tally, quorum) {
+  if (tally.total < quorum) {
+    throw new AppError('Committee quorum has not been met', 'QUORUM_NOT_MET', 400)
+  }
+  if (resolveMajorityDecision(tally) !== payload.decision) {
+    throw new AppError('Committee vote majority does not match decision', 'VOTE_MAJORITY_MISMATCH', 400)
+  }
+}
+
+/**
+ * Returns true when the user is assigned to review the submission.
+ * @param {{ reviewerId?: string|null, secondaryReviewerId?: string|null }} submission
+ * @param {{ id: string }} user
+ * @returns {boolean}
+ */
+function isAssignedReviewer(submission, user) {
+  return submission.reviewerId === user.id || submission.secondaryReviewerId === user.id
+}
+
+/**
+ * Returns true when the user is invited to an active meeting for the submission.
+ * @param {string} submissionId
+ * @param {string} userId
+ * @returns {Promise<boolean>}
+ */
+async function isActiveMeetingAttendee(submissionId, userId) {
+  const agendaItem = await findActiveAgendaItem(submissionId)
+  if (!agendaItem) return false
+  const attendee = await prisma.meetingAttendee.findFirst({
+    where: { meetingId: agendaItem.meetingId, userId, isActive: true },
+    select: { id: true },
+  })
+  return Boolean(attendee)
+}
+
+/**
+ * Throws when the requester cannot read or cast votes for a submission.
+ * @param {import('express').Request} req
+ * @param {object} submission
+ * @returns {Promise<void>}
+ */
+async function assertVoteAccess(req, submission) {
+  const activeRole = getRequestRole(req)
+  if (['SECRETARY', 'CHAIRMAN', 'ADMIN'].includes(activeRole)) return
+  if (activeRole !== 'REVIEWER') throw AppError.forbidden()
+  if (isAssignedReviewer(submission, req.user)) return
+  if (await isActiveMeetingAttendee(submission.id, req.user.id)) return
+  throw AppError.forbidden()
 }
 
 /**
@@ -357,6 +431,7 @@ export async function recordVote(req, res, next) {
     if (!['IN_REVIEW', 'PENDING_REVISION'].includes(sub.status)) {
       return next(new AppError('Voting is allowed only during review phases', 'INVALID_TRANSITION', 400))
     }
+    await assertVoteAccess(req, sub)
 
     let meetingId = null
     if (await isMeetingVotingEnforced()) {
@@ -415,6 +490,7 @@ export async function recordVote(req, res, next) {
 export async function getVotes(req, res, next) {
   try {
     const sub = await findOrFail(req.params.id)
+    await assertVoteAccess(req, sub)
     const { decisionModel, quorum } = await getCommitteeDecisionSettings()
     const votes = await prisma.submissionVote.findMany({
       where: { submissionId: sub.id },
@@ -462,11 +538,18 @@ export async function recordDecision(req, res, next) {
     if (!newStatus) return next(new AppError('Invalid decision value', 'VALIDATION_ERROR', 400))
     await assertTransitionAllowed(sub, newStatus, activeRole)
 
+    const { decisionModel, quorum } = await getCommitteeDecisionSettings()
+    const requiresCommittee = resolveRequiresCommitteeVote(req.body, sub, decisionModel)
+    if (requiresCommittee) {
+      const votes = await prisma.submissionVote.findMany({ where: { submissionId: sub.id }, select: { decision: true } })
+      assertCommitteeDecision(req.body, summarizeVotes(votes), quorum)
+    }
+
     const ops = [prisma.submission.update({
       where: { id: sub.id },
       data: {
         status: newStatus,
-        ...(newStatus === 'APPROVED' ? { approvalRoute: 'EXPEDITED' } : {}),
+        ...(newStatus === 'APPROVED' ? { approvalRoute: requiresCommittee ? 'COMMITTEE' : 'EXPEDITED' } : {}),
       },
     })]
 
