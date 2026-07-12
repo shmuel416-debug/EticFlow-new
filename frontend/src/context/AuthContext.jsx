@@ -231,6 +231,9 @@ export function AuthProvider({ children }) {
    */
   async function login(email, password) {
     const { data } = await api.post('/auth/login', { email, password })
+    setImpersonation(null)
+    sessionStorage.removeItem(IMPERSONATION_STORAGE_KEY)
+    originalTokenRef.current = null
     setToken(data.token)
     const roles = Array.isArray(data.user.roles) ? data.user.roles : [data.user.role || 'RESEARCHER']
     const preferredRole = localStorage.getItem(ACTIVE_ROLE_STORAGE_KEY)
@@ -259,6 +262,9 @@ export function AuthProvider({ children }) {
    * @returns {void}
    */
   const loginWithToken = useCallback((token) => {
+    setImpersonation(null)
+    sessionStorage.removeItem(IMPERSONATION_STORAGE_KEY)
+    originalTokenRef.current = null
     setToken(token)
     const payload = decodePayload(token)
     const roles = Array.isArray(payload.roles) && payload.roles.length > 0
@@ -278,6 +284,7 @@ export function AuthProvider({ children }) {
     persistActiveRole(null)
     setUser(null)
     setImpersonation(null)
+    sessionStorage.removeItem(IMPERSONATION_STORAGE_KEY)
     originalTokenRef.current = null
   }
 

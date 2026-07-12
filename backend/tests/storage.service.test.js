@@ -4,7 +4,7 @@
  */
 
 import path from 'path'
-import { validateFile, resolvePath } from '../src/services/storage.service.js'
+import { validateFile, resolvePath, saveFile, deleteFile } from '../src/services/storage.service.js'
 
 /**
  * Creates a minimal multer-like file object for tests.
@@ -53,5 +53,18 @@ describe('storage service', () => {
   test('resolves storage path under uploads root', () => {
     const resolved = resolvePath(path.join('submissions', 'abc', 'doc.pdf'))
     expect(resolved).toContain(path.join('uploads', 'submissions', 'abc', 'doc.pdf'))
+  })
+
+  test('stores duplicate upload filenames under unique object paths', async () => {
+    const subId = `test-${Date.now()}`
+    const first = await saveFile(subId, 'protocol.pdf', Buffer.from('first'))
+    const second = await saveFile(subId, 'protocol.pdf', Buffer.from('second'))
+
+    expect(first).not.toBe(second)
+    expect(path.basename(first)).toMatch(/protocol\.pdf$/)
+    expect(path.basename(second)).toMatch(/protocol\.pdf$/)
+
+    await deleteFile(first)
+    await deleteFile(second)
   })
 })

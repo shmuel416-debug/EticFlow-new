@@ -30,6 +30,7 @@ import api from '../../services/api'
 import { getUserDisplayName } from '../../utils/userDisplayName'
 import { useAuth } from '../../context/AuthContext'
 import CoiBadge from '../../components/meetings/CoiBadge'
+import CommitteeVotePanel from '../../components/submissions/CommitteeVotePanel'
 import {
   Button,
   IconButton,
@@ -191,6 +192,8 @@ export default function MeetingDetailPage() {
   const [savingAttendance, setSavingAttendance] = useState(false)
 
   const canManage = user?.role === 'SECRETARY' || user?.role === 'ADMIN'
+  const canVoteOnAgenda = ['REVIEWER', 'ADMIN'].includes(user?.role)
+    && ['SCHEDULED', 'IN_PROGRESS'].includes(meeting?.status)
   const backTo = typeof location.state?.from === 'string' ? location.state.from : '/meetings'
 
   /**
@@ -588,6 +591,12 @@ export default function MeetingDetailPage() {
                     />
                   )}
                   </div>
+                  {item.submission?.id && ['IN_REVIEW', 'PENDING_REVISION'].includes(item.submission?.status) ? (
+                    <CommitteeVotePanel
+                      submissionId={item.submission.id}
+                      canVote={canVoteOnAgenda}
+                    />
+                  ) : null}
                 </li>
               ))}
             </ol>

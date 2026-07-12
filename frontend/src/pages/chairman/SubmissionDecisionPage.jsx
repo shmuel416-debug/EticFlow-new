@@ -128,7 +128,6 @@ export default function SubmissionDecisionPage() {
     try {
       await api.patch(`/submissions/${submission?.id || submissionRef}/decision`, {
         decision: pendingDecision.key,
-        requiresCommittee: false,
         note: note.trim() || undefined,
       })
       const nextStatus = DECISION_TO_STATUS[pendingDecision.key]
