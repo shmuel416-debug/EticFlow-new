@@ -66,7 +66,7 @@ export function buildSubmissionEditPath(basePath, submission) {
  */
 export function buildResearcherSubmissionPath(submission) {
   if (!submission) return '/submissions'
-  if (submission.status === 'DRAFT' || submission.status === 'PENDING_REVISION') {
+  if (submission.status === 'DRAFT' || submission.status === 'REVISION_DRAFT') {
     return buildSubmissionEditPath('/submissions', submission)
   }
   return buildSubmissionDetailPath('/submissions', submission)

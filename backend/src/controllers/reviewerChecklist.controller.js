@@ -6,10 +6,12 @@
  */
 
 import { z } from 'zod';
+import prisma from '../config/database.js';
 import * as service from '../services/reviewerChecklist.service.js';
-import { getRequestRole, hasAnyRole } from '../utils/roles.js';
+import { getRequestRole } from '../utils/roles.js';
 import { hasConflict } from '../services/coi.service.js';
 import { AppError } from '../utils/errors.js';
+import { roleFilter } from './submissions.controller.js';
 
 // ─── Zod schemas ─────────────────────────────────────────────────────────────
 
@@ -295,14 +297,21 @@ export async function submitReview(req, res, next) {
 export async function listSubmissionReviews(req, res, next) {
   try {
     const activeRole = getRequestRole(req);
-    const isStaff = hasAnyRole(req.user, 'SECRETARY', 'CHAIRMAN', 'ADMIN');
+    const ref = String(req.params.id || '').trim();
+    const isStaff = ['SECRETARY', 'CHAIRMAN', 'ADMIN'].includes(activeRole);
+    const where = isStaff
+      ? { isActive: true, OR: [{ id: ref }, { applicationId: ref }] }
+      : await roleFilter(req.user, activeRole, { OR: [{ id: ref }, { applicationId: ref }] });
+    const submission = await prisma.submission.findFirst({ where, select: { id: true } });
+    if (!submission) return next(AppError.notFound('Submission'));
+
     if (!isStaff && activeRole === 'REVIEWER') {
-      const conflictCheck = await hasConflict(req.user.id, req.params.id);
+      const conflictCheck = await hasConflict(req.user.id, submission.id);
       if (conflictCheck.conflict) {
         return next(new AppError('Conflict of interest', 'COI_BLOCKED', 403, { reasons: conflictCheck.reasons }));
       }
     }
-    const result = await service.listSubmissionReviewsForStaff(req.params.id, {
+    const result = await service.listSubmissionReviewsForStaff(submission.id, {
       submittedOnly: !isStaff,
     });
     res.json({ data: result });

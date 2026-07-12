@@ -63,6 +63,17 @@ async function canWrite(user, submission) {
 }
 
 /**
+ * Returns true when the user may read a protocol-scoped generated document.
+ * @param {{ id: string, activeRole?: string, roles?: string[] }} user
+ * @returns {boolean}
+ */
+function canAccessProtocolDocument(user) {
+  const activeRole = user.activeRole ?? 'RESEARCHER'
+  return ['SECRETARY', 'CHAIRMAN', 'ADMIN'].includes(activeRole)
+    || hasAnyRole(user, 'SECRETARY', 'CHAIRMAN', 'ADMIN')
+}
+
+/**
  * Sanitizes an uploaded filename: strips path traversal, keeps extension.
  * @param {string} originalName
  * @returns {string}
@@ -81,7 +92,7 @@ function sanitizeName(originalName) {
 async function resolveDocumentForRead(req, id) {
   const doc = await prisma.document.findUnique({
     where:   { id },
-    include: { submission: true },
+    include: { submission: true, protocol: true },
   })
 
   if (!doc || !doc.isActive) {
@@ -89,6 +100,12 @@ async function resolveDocumentForRead(req, id) {
   }
   if (doc.submission && !(await canAccess(req.user, doc.submission))) {
     throw new AppError('Forbidden', 'FORBIDDEN', 403)
+  }
+  if (!doc.submission && doc.protocol && !canAccessProtocolDocument(req.user)) {
+    throw new AppError('Forbidden', 'FORBIDDEN', 403)
+  }
+  if (!doc.submission && !doc.protocol) {
+    throw new AppError('Document not found', 'NOT_FOUND', 404)
   }
 
   const absPath = resolvePath(doc.storagePath)

@@ -6,6 +6,7 @@
 
 import path from 'path'
 import fs   from 'fs/promises'
+import crypto from 'crypto'
 import { getStorageProvider } from '../config/services.js'
 
 /** Base upload directory relative to project root. */
@@ -68,6 +69,15 @@ async function statLocal(storagePath) {
 }
 
 /**
+ * Builds a unique stored filename while preserving the sanitized display name.
+ * @param {string} filename - Sanitized original filename
+ * @returns {string}
+ */
+function buildStoredFilename(filename) {
+  return `${crypto.randomUUID()}-${filename}`
+}
+
+/**
  * Saves a file buffer to disk under uploads/submissions/{subId}/.
  * @param {string} subId     - Submission UUID
  * @param {string} filename  - Sanitized filename
@@ -77,9 +87,10 @@ async function statLocal(storagePath) {
 async function saveFileLocal(subId, filename, buffer) {
   const dir = path.join(UPLOAD_DIR, 'submissions', subId)
   await fs.mkdir(dir, { recursive: true })
-  const dest = path.join(dir, filename)
+  const storedFilename = buildStoredFilename(filename)
+  const dest = path.join(dir, storedFilename)
   await fs.writeFile(dest, buffer)
-  return path.join('submissions', subId, filename)
+  return path.join('submissions', subId, storedFilename)
 }
 
 /**
