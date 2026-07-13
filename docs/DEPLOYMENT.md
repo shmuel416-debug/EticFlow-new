@@ -632,6 +632,7 @@ All deployments go through Azure DevOps — not GitHub Actions. The two pipeline
 | `AZURE_API_APP_NAME` | `app-ethic-net-api` | No |
 | `AZURE_WEB_APP_NAME` | `app-ethic-net-web` | No |
 | `AZURE_API_BASE_URL` | `https://app-ethic-net-api.azurewebsites.net` | No |
+| `AZURE_API_STAGING_BASE_URL` | `https://app-ethic-net-api-staging.azurewebsites.net` | No |
 
 4. Click **Save**
 
@@ -664,8 +665,9 @@ Total time: ~8–12 minutes.
 #### Zero-downtime deploy (slots mode — S1+ tier only)
 
 1. Same as above, but set Deploy mode: **`slots`**
-2. Optional: check **Auto swap** to swap staging→production automatically after smoke
-3. If Auto swap is off: after smoke passes, go to Azure Portal → App Service → Deployment slots → Swap manually
+2. Confirm `AZURE_API_STAGING_BASE_URL` points at the API staging slot; smoke tests run there before any swap
+3. Optional: check **Auto swap** to swap staging→production automatically after smoke
+4. If Auto swap is off: after smoke passes, go to Azure Portal → App Service → Deployment slots → Swap manually
 
 #### Rollback
 

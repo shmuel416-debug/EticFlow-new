@@ -71,6 +71,14 @@ export function errorHandler(err, req, res, _next) {
     })
   }
 
+  // Express body-parser payload limit errors
+  if (err?.type === 'entity.too.large' || err?.status === 413) {
+    return res.status(413).json({
+      error: 'Request body exceeds size limit',
+      code: 'PAYLOAD_TOO_LARGE',
+    })
+  }
+
   // JSON parse error from Express body-parser
   if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
     return res.status(400).json({ error: 'Invalid JSON body', code: 'INVALID_JSON' })

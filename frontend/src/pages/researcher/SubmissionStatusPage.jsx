@@ -117,7 +117,8 @@ export default function SubmissionStatusPage() {
   const FixArrow     = isRtl ? ArrowLeft : ArrowRight
   const [submission, setSubmission] = useState(null)
   const [loading,    setLoading]    = useState(true)
-  const [error,      setError]      = useState('')
+  const [loadError, setLoadError]   = useState('')
+  const [actionError, setActionError] = useState('')
   const [activeTab,  setActiveTab]  = useState('answers')
   const [pdfLoading, setPdfLoading] = useState(null) // 'download-he' | 'download-en' | 'preview-he' | 'preview-en' | 'export' | 'print' | null
   const [pdfFreshGeneration, setPdfFreshGeneration] = useState(false)
@@ -146,8 +147,9 @@ export default function SubmissionStatusPage() {
     try {
       const { data } = await api.get(`/submissions/${submissionRef}`)
       setSubmission(data.submission)
+      setLoadError('')
     } catch {
-      setError(t('statusPage.loadError'))
+      setLoadError(t('statusPage.loadError'))
     } finally {
       setLoading(false)
     }
@@ -206,6 +208,7 @@ export default function SubmissionStatusPage() {
    */
   async function handleExportSubmissionPdf() {
     setPdfLoading('export')
+    setActionError('')
     try {
       const blob = await requestSubmissionExportBlob()
       const url = URL.createObjectURL(blob)
@@ -217,7 +220,7 @@ export default function SubmissionStatusPage() {
       link.remove()
       URL.revokeObjectURL(url)
     } catch {
-      setError(t('statusPage.exportError'))
+      setActionError(t('statusPage.exportError'))
     } finally {
       setPdfLoading(null)
     }
@@ -229,13 +232,14 @@ export default function SubmissionStatusPage() {
    */
   async function handlePrintSubmission() {
     setPdfLoading('print')
+    setActionError('')
     let blobUrl = ''
     try {
       const blob = await requestSubmissionExportBlob()
       blobUrl = URL.createObjectURL(blob)
       const printWindow = window.open(blobUrl, '_blank', 'noopener,noreferrer')
       if (!printWindow) {
-        setError(t('statusPage.printBlocked'))
+        setActionError(t('statusPage.printBlocked'))
         URL.revokeObjectURL(blobUrl)
         return
       }
@@ -244,7 +248,7 @@ export default function SubmissionStatusPage() {
           printWindow.focus()
           printWindow.print()
         } catch {
-          setError(t('statusPage.printBlocked'))
+          setActionError(t('statusPage.printBlocked'))
         }
       }
       window.setTimeout(() => {
@@ -252,7 +256,7 @@ export default function SubmissionStatusPage() {
       }, 60000)
     } catch {
       if (blobUrl) URL.revokeObjectURL(blobUrl)
-      setError(t('statusPage.exportError'))
+      setActionError(t('statusPage.exportError'))
     } finally {
       setPdfLoading(null)
     }
@@ -264,6 +268,7 @@ export default function SubmissionStatusPage() {
    */
   async function handleDownloadPdf(lang) {
     setPdfLoading(`download-${lang}`)
+    setActionError('')
     try {
       const decisionLetter = DECISION_LETTER_CONFIG[submission?.status] ?? null
       const blob = await requestDecisionPdfBlob(lang)
@@ -282,7 +287,7 @@ export default function SubmissionStatusPage() {
         URL.revokeObjectURL(url)
       }
     } catch {
-      setError(t('statusPage.pdfError'))
+      setActionError(t('statusPage.pdfError'))
     } finally {
       setPdfLoading(null)
     }
@@ -295,6 +300,7 @@ export default function SubmissionStatusPage() {
    */
   async function handlePreviewPdf(lang) {
     setPdfLoading(`preview-${lang}`)
+    setActionError('')
     try {
       const blob = await requestDecisionPdfBlob(lang)
       if (previewPdfUrl) URL.revokeObjectURL(previewPdfUrl)
@@ -302,7 +308,7 @@ export default function SubmissionStatusPage() {
       setPreviewPdfUrl(nextUrl)
       setPreviewOpen(true)
     } catch {
-      setError(t('statusPage.pdfError'))
+      setActionError(t('statusPage.pdfError'))
     } finally {
       setPdfLoading(null)
     }
@@ -314,6 +320,7 @@ export default function SubmissionStatusPage() {
    */
   async function handleConfirmWithdraw() {
     setWithdrawing(true)
+    setActionError('')
     try {
       await api.post(`/submissions/${resolvedSubmissionId}/withdraw`, {
         note: withdrawNote.trim() || undefined,
@@ -322,7 +329,7 @@ export default function SubmissionStatusPage() {
       setWithdrawNote('')
       await load()
     } catch {
-      setError(t('errors.SERVER_ERROR'))
+      setActionError(t('errors.SERVER_ERROR'))
     } finally {
       setWithdrawing(false)
     }
@@ -334,11 +341,12 @@ export default function SubmissionStatusPage() {
    */
   async function handleStartRevision() {
     setActionLoading(true)
+    setActionError('')
     try {
       await api.post(`/submissions/${resolvedSubmissionId}/start-revision`, {})
       navigate(buildSubmissionEditPath('/submissions', submission))
     } catch {
-      setError(t('statusPage.actionError'))
+      setActionError(t('statusPage.actionError'))
       setActionLoading(false)
     }
   }
@@ -349,11 +357,12 @@ export default function SubmissionStatusPage() {
    */
   async function handleResubmit() {
     setActionLoading(true)
+    setActionError('')
     try {
       await api.post(`/submissions/${resolvedSubmissionId}/submit`, {})
       await load()
     } catch {
-      setError(t('statusPage.actionError'))
+      setActionError(t('statusPage.actionError'))
     } finally {
       setActionLoading(false)
     }
@@ -373,7 +382,7 @@ export default function SubmissionStatusPage() {
       </div>
     )
   }
-  if (error) {
+  if (loadError || !submission) {
     return (
       <div
         role="alert"
@@ -381,7 +390,7 @@ export default function SubmissionStatusPage() {
         className="py-20 text-center text-sm font-medium"
         style={{ color: 'var(--status-danger)' }}
       >
-        {error}
+        {loadError || t('statusPage.loadError')}
       </div>
     )
   }
@@ -400,6 +409,28 @@ export default function SubmissionStatusPage() {
         backLabel={t('statusPage.backToDashboard')}
         actions={<StatusBadge status={submission.status} audience="researcher" />}
       />
+
+      {actionError ? (
+        <Card>
+          <CardBody>
+            <div
+              role="alert"
+              aria-live="assertive"
+              className="flex items-start gap-2 text-sm font-medium"
+              style={{ color: 'var(--status-danger)' }}
+            >
+              <AlertCircle
+                size={18}
+                strokeWidth={1.75}
+                aria-hidden="true"
+                focusable="false"
+                className="mt-0.5 flex-shrink-0"
+              />
+              <span>{actionError}</span>
+            </div>
+          </CardBody>
+        </Card>
+      ) : null}
 
       <Card>
         <CardBody>

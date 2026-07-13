@@ -13,9 +13,9 @@
 #   - Service connection (ARM, Workload Identity federation/OIDC): `svc-ethicnet-azure`
 #     bound to the SAME service principal as the existing GitHub OIDC deploy (add a
 #     second federated credential — do NOT replace the GitHub one until cutover).
-#   - Variable group `eticnet-deploy-prod` (Pipelines -> Library) with:
+#   - Variable group `ethicnet-deploy-prod` (Pipelines -> Library) with:
 #       AZURE_RESOURCE_GROUP, AZURE_ACR_NAME, AZURE_API_APP_NAME,
-#       AZURE_WEB_APP_NAME, AZURE_API_BASE_URL
+#       AZURE_WEB_APP_NAME, AZURE_API_BASE_URL, AZURE_API_STAGING_BASE_URL
 #   - Environment `production` (Pipelines -> Environments) with an approval check.
 
 trigger: none
@@ -153,10 +153,19 @@ stages:
               version: 22.x
           - script: npm ci
             workingDirectory: backend
+          - script: |
+              set -e
+              if [ -z "$AZURE_API_STAGING_BASE_URL" ] || [ "$AZURE_API_STAGING_BASE_URL" = '$(AZURE_API_STAGING_BASE_URL)' ]; then
+                echo "AZURE_API_STAGING_BASE_URL is required for slots smoke tests."
+                exit 1
+              fi
+            displayName: Validate staging smoke URL
+            env:
+              AZURE_API_STAGING_BASE_URL: $(AZURE_API_STAGING_BASE_URL)
           - script: npm run smoke:sso
             workingDirectory: backend
             env:
-              SMOKE_BASE_URL: $(AZURE_API_BASE_URL)
+              SMOKE_BASE_URL: $(AZURE_API_STAGING_BASE_URL)
               SMOKE_ASSERT: '1'
 
   # ---------------------------------------------------------------------------
