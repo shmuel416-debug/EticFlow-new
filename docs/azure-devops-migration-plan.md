@@ -118,7 +118,7 @@ stages:
             workingDirectory: frontend
 ```
 
-- [ ] להוסיף **Variable Group** בשם `eticnet-ci` (Pipelines → Library) עם `DATABASE_URL` ושאר ה-`E2E_*` (כסודות). לקשר ל-pipeline.
+- [ ] להוסיף **Variable Group** בשם `ethicnet-ci` (Pipelines → Library) עם `DATABASE_URL` ושאר ה-`E2E_*` (כסודות). לקשר ל-pipeline.
 - [ ] את ה-E2E (Playwright) להוסיף כ-job נוסף עם תנאי "להריץ רק אם הסודות מוגדרים" (כמו ב-GitHub).
 
 ---
@@ -131,7 +131,7 @@ stages:
 3. לוודא של-SP יש את ההרשאות הקיימות: `AcrPush` על ה-ACR + `Contributor`/`Website Contributor` על ה-App Service.
 
 ### 5ב. Variable Group לדפלוי
-- [ ] Library → Variable Group `eticnet-deploy-prod` עם 8 המשתנים (`AZURE_RESOURCE_GROUP`, `AZURE_ACR_NAME`, `AZURE_API_APP_NAME`, `AZURE_WEB_APP_NAME`, `AZURE_API_BASE_URL`, וכו'). `AZURE_CLIENT_ID/TENANT_ID/SUBSCRIPTION_ID` מטופלים ע"י ה-Service Connection.
+- [ ] Library → Variable Group `ethicnet-deploy-prod` עם משתני הדפלוי (`AZURE_RESOURCE_GROUP`, `AZURE_ACR_NAME`, `AZURE_API_APP_NAME`, `AZURE_WEB_APP_NAME`, `AZURE_API_BASE_URL`, `AZURE_API_STAGING_BASE_URL`, וכו'). `AZURE_CLIENT_ID/TENANT_ID/SUBSCRIPTION_ID` מטופלים ע"י ה-Service Connection.
 
 ### 5ג. פייפליין הדפלוי
 ממירים את `deploy-azure.yml` ל-`azure-pipelines-deploy.yml`, **שומרים על אותה לוגיקה**: ידני (`trigger: none`), פרמטרים ל-`direct`/`slots`, בנייה+push ל-ACR, עדכון App Service, health check, smoke (`npm run smoke:sso`). שלד:
@@ -145,7 +145,7 @@ parameters:
     default: direct
     values: [direct, slots]
 variables:
-  - group: eticnet-deploy-prod
+  - group: ethicnet-deploy-prod
 pool: { vmImage: ubuntu-latest }
 stages:
   - stage: BuildAndPush

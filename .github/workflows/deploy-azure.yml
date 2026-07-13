@@ -15,8 +15,8 @@
 #   AZURE_ACR_NAME             e.g. acrethicnetjct
 #   AZURE_API_APP_NAME         e.g. app-ethicnet-jct-api
 #   AZURE_WEB_APP_NAME         e.g. app-ethicnet-jct-web
-#   AZURE_API_BASE_URL         URL where smoke runs after deploy (production URL in direct
-#                              mode, staging slot URL in slots mode)
+#   AZURE_API_BASE_URL         Production URL where direct-mode smoke runs after deploy
+#   AZURE_API_STAGING_BASE_URL Staging slot URL where slots-mode smoke runs before swap
 
 name: Deploy Azure App Service
 
@@ -234,10 +234,17 @@ jobs:
         working-directory: backend
         run: npm ci
 
+      - name: Validate staging smoke URL
+        run: |
+          if [ -z "${{ secrets.AZURE_API_STAGING_BASE_URL }}" ]; then
+            echo "AZURE_API_STAGING_BASE_URL is required for slots smoke tests."
+            exit 1
+          fi
+
       - name: Run Microsoft SSO smoke on staging API
         working-directory: backend
         env:
-          SMOKE_BASE_URL: ${{ secrets.AZURE_API_BASE_URL }}
+          SMOKE_BASE_URL: ${{ secrets.AZURE_API_STAGING_BASE_URL }}
           SMOKE_ASSERT: "1"
         run: npm run smoke:sso
 
