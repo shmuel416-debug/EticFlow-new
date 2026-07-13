@@ -14,6 +14,7 @@ import { logActiveProviders } from './config/services.js'
 import { errorHandler } from './middleware/error.js'
 import { apiLimiter } from './middleware/rateLimit.js'
 import { attachRequestContext } from './middleware/request-context.js'
+import { jsonBodyParser } from './middleware/jsonBodyParser.js'
 import { startSlaCron }    from './jobs/sla.cron.js'
 import { startCalendarSyncCron } from './jobs/calendar-sync.cron.js'
 import { startContinuingReviewCron } from './jobs/continuing-review.cron.js'
@@ -71,7 +72,7 @@ app.use(cors({
   credentials: true,
 }))
 
-app.use(express.json({ limit: '1mb' }))
+app.use(jsonBodyParser)
 app.use(express.urlencoded({ extended: true }))
 app.use(cookieParser())
 app.use(attachRequestContext)
