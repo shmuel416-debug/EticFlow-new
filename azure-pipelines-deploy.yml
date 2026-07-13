@@ -155,11 +155,13 @@ stages:
             workingDirectory: backend
           - script: |
               set -e
-              if [ -z "$(AZURE_API_STAGING_BASE_URL)" ]; then
+              if [ -z "$AZURE_API_STAGING_BASE_URL" ] || [ "$AZURE_API_STAGING_BASE_URL" = '$(AZURE_API_STAGING_BASE_URL)' ]; then
                 echo "AZURE_API_STAGING_BASE_URL is required for slots smoke tests."
                 exit 1
               fi
             displayName: Validate staging smoke URL
+            env:
+              AZURE_API_STAGING_BASE_URL: $(AZURE_API_STAGING_BASE_URL)
           - script: npm run smoke:sso
             workingDirectory: backend
             env:
