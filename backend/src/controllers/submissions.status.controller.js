@@ -18,6 +18,7 @@ import { ensureCurrentRound, closeCurrentRound, openNextRound } from '../service
 import { generateApprovalLetter, generateRejectionLetter } from '../services/pdf.service.js'
 
 const COMMITTEE_DECISION_SETTINGS_KEYS = ['decision_model', 'committee_quorum_min_votes', 'enforce_meeting_voting']
+const FINAL_DECISION_STATUSES = ['APPROVED', 'REJECTED', 'PENDING_REVISION']
 
 /**
  * Loads decision-model settings used for committee votes.
@@ -141,6 +142,28 @@ async function findOrFail(id) {
 }
 
 /**
+ * Persists a legacy single-review result only while no secondary reviewer exists.
+ * @param {{ id: string }} submission
+ * @param {string} userId
+ * @param {string} commentBody
+ * @returns {Promise<void>}
+ */
+async function persistLegacyReview(submission, userId, commentBody) {
+  await prisma.$transaction(async (tx) => {
+    const updated = await tx.submission.updateMany({
+      where: { id: submission.id, status: 'ASSIGNED', secondaryReviewerId: null },
+      data: { status: 'IN_REVIEW' },
+    })
+    if (updated.count !== 1) {
+      throw new AppError('Dual-review submissions must use the checklist review flow', 'DUAL_REVIEW_REQUIRES_CHECKLIST', 409)
+    }
+    await tx.comment.create({
+      data: { submissionId: submission.id, authorId: userId, content: commentBody, isInternal: false },
+    })
+  })
+}
+
+/**
  * PATCH /api/submissions/:id/status
  * Advances submission through the workflow. Validates allowed transitions.
  * @param {import('express').Request} req - body: { status, note? }
@@ -153,6 +176,9 @@ export async function transitionStatus(req, res, next) {
     const sub       = await findOrFail(req.params.id)
     const newStatus = req.body.status
 
+    if (FINAL_DECISION_STATUSES.includes(newStatus)) {
+      return next(new AppError('Use the decision endpoint for final review outcomes', 'DECISION_ENDPOINT_REQUIRED', 400))
+    }
     await assertTransitionAllowed(sub, newStatus, activeRole)
 
     // Resubmitting from a revision state opens a fresh review round so the
@@ -268,7 +294,10 @@ export async function assignSecondaryReviewer(req, res, next) {
     }
 
     const updated = await prisma.submission.update({
-      where: { id: sub.id },
+      where: {
+        id: sub.id,
+        ...(shouldTransition ? { status: 'ASSIGNED', secondaryReviewerId: null } : {}),
+      },
       data:  {
         secondaryReviewerId: reviewer.id,
         ...(shouldTransition ? { status: 'ASSIGNED_SECONDARY' } : {}),
@@ -316,24 +345,13 @@ export async function submitReview(req, res, next) {
       return next(new AppError('Submission must be in a reviewer-assigned state to submit a review', 'INVALID_TRANSITION', 400))
     }
     if (!isAssignedReviewer) return next(AppError.forbidden())
+    if (sub.secondaryReviewerId) {
+      return next(new AppError('Dual-review submissions must use the checklist review flow', 'DUAL_REVIEW_REQUIRES_CHECKLIST', 409))
+    }
 
     const { score, recommendation, comments } = req.body
     const commentBody = `[Score: ${score}/5 | ${recommendation}]\n${comments}`
-
-    await prisma.$transaction([
-      prisma.comment.create({
-        data: {
-          submissionId: sub.id,
-          authorId:     req.user.id,
-          content:      commentBody,
-          isInternal:   false,
-        },
-      }),
-      prisma.submission.update({
-        where: { id: sub.id },
-        data:  { status: 'IN_REVIEW' },
-      }),
-    ])
+    await persistLegacyReview(sub, req.user.id, commentBody)
 
     const updated = await findOrFail(sub.id)
     setDueDates(sub.id, 'IN_REVIEW').catch(() => {})

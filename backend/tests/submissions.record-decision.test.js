@@ -48,7 +48,10 @@ jest.unstable_mockModule('../src/services/sla.service.js', () => slaServiceMock)
 jest.unstable_mockModule('../src/services/review-round.service.js', () => reviewRoundServiceMock)
 jest.unstable_mockModule('../src/services/pdf.service.js', () => pdfServiceMock)
 
-const { recordDecision } = await import('../src/controllers/submissions.status.controller.js')
+const {
+  recordDecision,
+  transitionStatus,
+} = await import('../src/controllers/submissions.status.controller.js')
 
 /**
  * Builds default request/response test objects.
@@ -109,5 +112,24 @@ describe('submissions.status recordDecision chairman-final', () => {
     expect(res.json).toHaveBeenCalledWith({
       submission: expect.objectContaining({ status: 'APPROVED', approvalRoute: 'EXPEDITED' }),
     })
+  })
+
+  test('rejects final decisions through the generic status endpoint', async () => {
+    prismaMock.submission.findFirst.mockReset()
+    prismaMock.submission.findFirst.mockResolvedValue({
+      id: 'sub-1',
+      status: 'IN_REVIEW',
+      track: 'FULL',
+      applicationId: 'ETH-2026-001',
+    })
+    const { req, res, next } = makeContext({ status: 'APPROVED' })
+
+    await transitionStatus(req, res, next)
+
+    expect(statusServiceMock.getAllowedTransitions).not.toHaveBeenCalled()
+    expect(prismaMock.$transaction).not.toHaveBeenCalled()
+    expect(res.json).not.toHaveBeenCalled()
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(next.mock.calls[0][0].code).toBe('DECISION_ENDPOINT_REQUIRED')
   })
 })

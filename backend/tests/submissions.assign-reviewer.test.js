@@ -50,7 +50,10 @@ jest.unstable_mockModule('../src/services/reviewerChecklist.service.js', () => (
   getOrCreateReview: jest.fn().mockResolvedValue({ id: 'review-1' }),
 }))
 
-const { assignReviewer } = await import('../src/controllers/submissions.status.controller.js')
+const {
+  assignReviewer,
+  assignSecondaryReviewer,
+} = await import('../src/controllers/submissions.status.controller.js')
 
 function makeContext() {
   const req = {
@@ -133,6 +136,38 @@ describe('submissions.status assignReviewer', () => {
       }),
     }))
     expect(prismaMock.submission.update).toHaveBeenCalledTimes(1)
+    expect(res.json).toHaveBeenCalledWith({ submission: expect.any(Object) })
+    expect(next).not.toHaveBeenCalled()
+  })
+
+  test('assigns the first secondary reviewer only from the expected state', async () => {
+    prismaMock.submission.findFirst.mockResolvedValue({
+      id: 'sub-1',
+      status: 'ASSIGNED',
+      authorId: 'author-1',
+      reviewerId: 'rev-1',
+      secondaryReviewerId: null,
+    })
+    prismaMock.user.findFirst.mockResolvedValue({
+      id: 'rev-2',
+      roles: ['REVIEWER'],
+      isActive: true,
+    })
+    statusServiceMock.getAllowedTransitions.mockResolvedValue({ next: ['ASSIGNED_SECONDARY'] })
+    prismaMock.submission.update.mockResolvedValue({
+      id: 'sub-1',
+      reviewerId: 'rev-1',
+      secondaryReviewerId: 'rev-2',
+      status: 'ASSIGNED_SECONDARY',
+    })
+    const { req, res, next } = makeContext()
+    req.body.reviewerId = 'rev-2'
+
+    await assignSecondaryReviewer(req, res, next)
+
+    expect(prismaMock.submission.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'sub-1', status: 'ASSIGNED', secondaryReviewerId: null },
+    }))
     expect(res.json).toHaveBeenCalledWith({ submission: expect.any(Object) })
     expect(next).not.toHaveBeenCalled()
   })
