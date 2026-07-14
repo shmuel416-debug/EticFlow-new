@@ -8,6 +8,7 @@ const prismaMock = {
   submission: {
     findFirst: jest.fn(),
     update: jest.fn(),
+    updateMany: jest.fn(),
   },
   comment: {
     create: jest.fn(),
@@ -67,7 +68,8 @@ describe('submissions.status submitReview chairman support', () => {
     statusServiceMock.can.mockResolvedValue(false)
     prismaMock.comment.create.mockResolvedValue({ id: 'c-1' })
     prismaMock.submission.update.mockResolvedValue({ id: 'sub-1', status: 'IN_REVIEW' })
-    prismaMock.$transaction.mockResolvedValue(undefined)
+    prismaMock.submission.updateMany.mockResolvedValue({ count: 1 })
+    prismaMock.$transaction.mockImplementation(async (callback) => callback(prismaMock))
     notificationServiceMock.notifyStatusChange.mockResolvedValue(undefined)
     slaServiceMock.setDueDates.mockResolvedValue(undefined)
   })
@@ -115,5 +117,47 @@ describe('submissions.status submitReview chairman support', () => {
     expect(prismaMock.$transaction).not.toHaveBeenCalled()
     expect(next).toHaveBeenCalledTimes(1)
     expect(next.mock.calls[0][0].code).toBe('FORBIDDEN')
+  })
+
+  test('blocks legacy review submission when a secondary reviewer is assigned', async () => {
+    prismaMock.submission.findFirst.mockResolvedValue({
+      id: 'sub-1',
+      status: 'ASSIGNED_SECONDARY',
+      authorId: 'author-1',
+      reviewerId: 'chair-1',
+      secondaryReviewerId: 'rev-2',
+      author: { id: 'author-1' },
+      reviewer: { id: 'chair-1' },
+      secondaryReviewer: { id: 'rev-2' },
+    })
+
+    const { req, res, next } = makeContext()
+    await submitReview(req, res, next)
+
+    expect(prismaMock.$transaction).not.toHaveBeenCalled()
+    expect(res.json).not.toHaveBeenCalled()
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(next.mock.calls[0][0].code).toBe('DUAL_REVIEW_REQUIRES_CHECKLIST')
+  })
+
+  test('blocks legacy review when a concurrent secondary assignment wins', async () => {
+    prismaMock.submission.findFirst.mockResolvedValue({
+      id: 'sub-1',
+      status: 'ASSIGNED',
+      authorId: 'author-1',
+      reviewerId: 'chair-1',
+      secondaryReviewerId: null,
+      author: { id: 'author-1' },
+      reviewer: { id: 'chair-1' },
+    })
+    prismaMock.submission.updateMany.mockResolvedValue({ count: 0 })
+
+    const { req, res, next } = makeContext()
+    await submitReview(req, res, next)
+
+    expect(prismaMock.comment.create).not.toHaveBeenCalled()
+    expect(res.json).not.toHaveBeenCalled()
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(next.mock.calls[0][0].code).toBe('DUAL_REVIEW_REQUIRES_CHECKLIST')
   })
 })
